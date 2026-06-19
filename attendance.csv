@@ -1,0 +1,2 @@
+Employee_ID,Employee_Name,Date,Time,Timestamp,Status,Confidence,Blink_Count,Finger_Count,Captured_Image
+103,Manas,2026-06-04,08:19:19,2026-06-04 08:19:19,Present,61.95,2,5,captured_attendance/Manas/Manas_20260604_081919.jpg

@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Smart Attendance</title>
+  <style>
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      background-color: #f9fafb;
+      color: #1f2937;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      margin: 0;
+      padding: 20px;
+      box-sizing: border-box;
+    }
+    .container {
+      background: white;
+      padding: 40px;
+      border-radius: 12px;
+      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+      max-width: 600px;
+      width: 100%;
+      text-align: center;
+    }
+    h1 {
+      color: #4f46e5;
+      margin-top: 0;
+    }
+    .status {
+      font-size: 1.1rem;
+      margin: 20px 0;
+      font-weight: 500;
+      color: #374151;
+    }
+    #error-container {
+      display: none;
+      text-align: left;
+      margin-top: 20px;
+    }
+    .error-title {
+      color: #ef4444;
+      font-weight: bold;
+      margin-bottom: 10px;
+      font-size: 1.2rem;
+    }
+    pre {
+      background: #f3f4f6;
+      padding: 15px;
+      border-radius: 8px;
+      overflow-x: auto;
+      font-size: 0.9rem;
+      border: 1px solid #e5e7eb;
+      color: #b91c1c;
+      white-space: pre-wrap;
+    }
+    .buttons {
+      margin-top: 25px;
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+    }
+    button {
+      padding: 10px 20px;
+      border: none;
+      border-radius: 6px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    .btn-primary {
+      background: #4f46e5;
+      color: white;
+    }
+    .btn-primary:hover {
+      background: #4338ca;
+    }
+    .btn-secondary {
+      background: #e5e7eb;
+      color: #374151;
+    }
+    .btn-secondary:hover {
+      background: #d1d5db;
+    }
+    .btn-danger {
+      background: #ef4444;
+      color: white;
+    }
+    .btn-danger:hover {
+      background: #dc2626;
+    }
+    .spinner {
+      border: 4px solid #f3f3f3;
+      border-top: 4px solid #4f46e5;
+      border-radius: 50%;
+      width: 40px;
+      height: 40px;
+      animation: spin 1s linear infinite;
+      margin: 0 auto 20px auto;
+    }
+    @keyframes spin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+  </style>
+</head>
+<body>
+  <div class="container" id="loading-container">
+    <h1>Smart Attendance</h1>
+    <div class="spinner" id="spinner"></div>
+    <div class="status" id="status-text">Starting Backend...</div>
+  </div>
+
+  <div class="container" id="error-container">
+    <div class="error-title">Backend Startup Failed</div>
+    <p>The application encountered an error while trying to start the backend services.</p>
+    <pre id="error-details"></pre>
+    <div class="buttons">
+      <button class="btn-primary" onclick="window.electronAPI.retry()">Retry</button>
+      <button class="btn-secondary" onclick="window.electronAPI.openLogs()">Open Logs</button>
+      <button class="btn-danger" onclick="window.electronAPI.exit()">Exit</button>
+    </div>
+  </div>
+
+  <script>
+    // These will be called from the main process
+    window.updateStatus = (text) => {
+      document.getElementById('status-text').innerText = text;
+    };
+    
+    window.showError = (errorMsg) => {
+      document.getElementById('loading-container').style.display = 'none';
+      document.getElementById('error-container').style.display = 'block';
+      document.getElementById('error-details').innerText = errorMsg;
+    };
+  </script>
+</body>
+</html>
