@@ -5,6 +5,7 @@ const AdminLeaveManagement = () => {
   const [leaves, setLeaves] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('All');
+  const [remarks, setRemarks] = useState({});
 
   const fetchLeaves = async () => {
     try {
@@ -29,12 +30,12 @@ const AdminLeaveManagement = () => {
       const res = await fetch(`${API_URL}/api/admin/leaves/update`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ leave_id: leaveId, status })
+        body: JSON.stringify({ leave_id: leaveId, status, remarks: remarks[leaveId] || "" })
       });
       const data = await res.json();
       if (data.success) {
         // Optimistically update UI
-        setLeaves(leaves.map(l => l.Leave_ID === leaveId ? { ...l, Status: status } : l));
+        setLeaves(leaves.map(l => l.Leave_ID === leaveId ? { ...l, Status: status, Admin_Remarks: remarks[leaveId] || "" } : l));
       } else {
         alert(data.message || 'Failed to update status');
       }
@@ -112,20 +113,33 @@ const AdminLeaveManagement = () => {
                       </span>
                     </td>
                     <td style={{ padding: '12px' }}>
-                      {leave.Status === 'Pending' && (
-                        <div style={{ display: 'flex', gap: '8px' }}>
-                          <button 
-                            onClick={() => handleUpdateStatus(leave.Leave_ID, 'Approved')}
-                            style={{ padding: '6px 12px', background: 'var(--success)', color: 'white', border: 'none', borderRadius: '5px', cursor: 'pointer' }}
-                          >
-                            Approve
-                          </button>
-                          <button 
-                            onClick={() => handleUpdateStatus(leave.Leave_ID, 'Rejected')}
-                            style={{ padding: '6px 12px', background: 'var(--error)', color: 'white', border: 'none', borderRadius: '5px', cursor: 'pointer' }}
-                          >
-                            Reject
-                          </button>
+                      {leave.Status === 'Pending' ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                          <input 
+                            type="text" 
+                            placeholder="Add remarks..." 
+                            value={remarks[leave.Leave_ID] || ''} 
+                            onChange={(e) => setRemarks({...remarks, [leave.Leave_ID]: e.target.value})}
+                            style={{ padding: '6px', borderRadius: '4px', border: '1px solid #ddd', fontSize: '0.85rem' }}
+                          />
+                          <div style={{ display: 'flex', gap: '8px' }}>
+                            <button 
+                              onClick={() => handleUpdateStatus(leave.Leave_ID, 'Approved')}
+                              style={{ padding: '6px 12px', background: 'var(--success)', color: 'white', border: 'none', borderRadius: '5px', cursor: 'pointer', flex: 1 }}
+                            >
+                              Approve
+                            </button>
+                            <button 
+                              onClick={() => handleUpdateStatus(leave.Leave_ID, 'Rejected')}
+                              style={{ padding: '6px 12px', background: 'var(--error)', color: 'white', border: 'none', borderRadius: '5px', cursor: 'pointer', flex: 1 }}
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                          {leave.Admin_Remarks ? `Remarks: ${leave.Admin_Remarks}` : 'No remarks'}
                         </div>
                       )}
                     </td>

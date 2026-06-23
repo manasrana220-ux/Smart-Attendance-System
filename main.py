@@ -48,6 +48,7 @@ import queue
 import pyttsx3
 import face_recognition
 import pandas as pd
+import database
 
 # Setup Attendance CSV if not exists
 if not os.path.exists(ATTENDANCE_FILE):
@@ -386,6 +387,48 @@ def has_marked_today(emp_id):
 def mark_attendance(emp_id):
     marked_today_cache.add(str(emp_id))
 
+last_office_check_time = 0
+cached_office_open = True
+cached_office_msg = ""
+
+def check_office_hours():
+    global last_office_check_time, cached_office_open, cached_office_msg
+    now_ts = time.time()
+    if now_ts - last_office_check_time > 60:
+        try:
+            settings = database.execute_query("SELECT Entry_Time, Exit_Time FROM settings WHERE ID = 1", fetch_one=True)
+            if settings:
+                now = datetime.now()
+                is_open = True
+                msg = ""
+                
+                if settings.get("Entry_Time"):
+                    entry_time_str = str(settings["Entry_Time"])
+                    parts = entry_time_str.split(':')
+                    if len(parts) >= 2:
+                        entry_dt = now.replace(hour=int(parts[0]), minute=int(parts[1]), second=int(parts[2]) if len(parts)>2 else 0, microsecond=0)
+                        if now < entry_dt:
+                            is_open = False
+                            msg = "Office is closed"
+                
+                if is_open and settings.get("Exit_Time"):
+                    exit_time_str = str(settings["Exit_Time"])
+                    parts = exit_time_str.split(':')
+                    if len(parts) >= 2:
+                        exit_dt = now.replace(hour=int(parts[0]), minute=int(parts[1]), second=int(parts[2]) if len(parts)>2 else 0, microsecond=0)
+                        if now >= exit_dt:
+                            is_open = False
+                            msg = "Office is closed"
+                            
+                cached_office_open = is_open
+                cached_office_msg = msg
+        except Exception as e:
+            pass
+        last_office_check_time = now_ts
+        
+    return cached_office_open, cached_office_msg
+
+
 def save_attendance(emp_id, emp_name, confidence, blink_count, finger_count, frame_to_save):
     print("[INFO] Attendance Function Called", flush=True)
     try:
@@ -678,8 +721,13 @@ while True:
     # Blocked reason / failed condition detection
     failed_msg = ""
     showing_blocking_banner = False
+    office_open, office_msg = check_office_hours()
+    
     if current_person_name != "":
-        if current_person_name == "Multiple":
+        if not office_open:
+            failed_msg = f"Attendance blocked: {office_msg}."
+            showing_blocking_banner = True
+        elif current_person_name == "Multiple":
             failed_msg = "Attendance not recorded because Multiple Faces Detected."
             showing_blocking_banner = True
         elif current_person_name == "Unknown":
@@ -715,7 +763,7 @@ while True:
         blocked_reason_logged = ""
 
     # Call attendance saving function immediately when conditions are satisfied
-    if face_matched and blink_verified and fingers_verified and not has_marked_today(current_person_id):
+    if face_matched and blink_verified and fingers_verified and not has_marked_today(current_person_id) and office_open:
         # Freeze the camera feed for the capture alert
         announce("Please look at the camera.", "info", "Capturing Image...\nLook at the camera.", force=True)
         
@@ -785,6 +833,9 @@ while True:
     if current_person_name not in ["Unknown", "", "Multiple"] and has_marked_today(current_person_id):
         trigger_status = "Already Marked"
         trigger_color = (0, 165, 255)
+    elif not office_open:
+        trigger_status = "Office Closed"
+        trigger_color = (0, 0, 255)
     else:
         trigger_status = "Activated" if (face_matched and blink_verified and fingers_verified) else "Waiting"
         trigger_color = (0, 215, 255) if trigger_status == "Activated" else (255, 255, 0)

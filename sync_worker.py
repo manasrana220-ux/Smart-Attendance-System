@@ -176,4 +176,4 @@ class SyncWorker(threading.Thread):
         return serializable
 
 # Global instance
-sync_worker = SyncWorker(interval=15) # Check every 15 seconds
+sync_worker = SyncWorker(fallback_interval=15) # Check every 15 seconds

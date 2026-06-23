@@ -53,6 +53,25 @@ else:
 os.makedirs(PERSISTENT_DIR, exist_ok=True)
 SQLITE_FILE = os.path.join(PERSISTENT_DIR, "smart_attendance.db")
 
+# --- DATA MIGRATION: Copy old local data to new AppData location if it exists locally ---
+import shutil
+local_db = "smart_attendance.db"
+if os.path.exists(local_db) and not os.path.exists(SQLITE_FILE):
+    print(f"[DATA MIGRATION] Moving old local database to {SQLITE_FILE}", flush=True)
+    shutil.copy2(local_db, SQLITE_FILE)
+    
+local_emp_img = "Emp_img"
+target_emp_img = os.path.join(PERSISTENT_DIR, "Emp_img")
+if os.path.exists(local_emp_img) and not os.path.exists(target_emp_img):
+    print(f"[DATA MIGRATION] Moving old Emp_img folder to {target_emp_img}", flush=True)
+    shutil.copytree(local_emp_img, target_emp_img)
+
+local_captured = "captured_attendance"
+target_captured = os.path.join(PERSISTENT_DIR, "captured_attendance")
+if os.path.exists(local_captured) and not os.path.exists(target_captured):
+    print(f"[DATA MIGRATION] Moving old captured_attendance folder to {target_captured}", flush=True)
+    shutil.copytree(local_captured, target_captured)
+
 def get_connection():
     if DB_TYPE == "mysql":
         # Connect to MySQL (with database auto-selected if created)
@@ -187,6 +206,28 @@ def init_db():
     )
     """, commit=True)
     
+    # Notices Table
+    if DB_TYPE == "mysql":
+        execute_query("""
+        CREATE TABLE IF NOT EXISTS notices (
+            Notice_ID INT AUTO_INCREMENT PRIMARY KEY,
+            Title VARCHAR(100) NOT NULL,
+            Message TEXT NOT NULL,
+            Created_By VARCHAR(50) DEFAULT 'Admin',
+            Created_Time DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, commit=True)
+    else:
+        execute_query("""
+        CREATE TABLE IF NOT EXISTS notices (
+            Notice_ID INTEGER PRIMARY KEY AUTOINCREMENT,
+            Title VARCHAR(100) NOT NULL,
+            Message TEXT NOT NULL,
+            Created_By VARCHAR(50) DEFAULT 'Admin',
+            Created_Time DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """, commit=True)
+    
     # 4. Settings Table
     execute_query("""
     CREATE TABLE IF NOT EXISTS settings (
@@ -243,6 +284,28 @@ def init_db():
         print("[DATABASE] Default admin seeded. Username: admin, Password: admin123", flush=True)
         
     init_employee_db()
+    migrate_db()
+
+def migrate_db():
+    print(f"[DATABASE] Running migrations...", flush=True)
+    
+    migrations = [
+        "ALTER TABLE employee_leaves ADD COLUMN Admin_Remarks TEXT",
+        "ALTER TABLE employee_leaves ADD COLUMN Approved_By VARCHAR(50)",
+        "ALTER TABLE employee_leaves ADD COLUMN Approved_Date DATETIME",
+        "ALTER TABLE movement_requests ADD COLUMN Admin_Remarks TEXT",
+        "ALTER TABLE movement_requests ADD COLUMN Approved_By VARCHAR(50)",
+        "ALTER TABLE movement_requests ADD COLUMN Approved_Date DATETIME",
+        "ALTER TABLE sync_metadata ADD COLUMN Action VARCHAR(20) DEFAULT 'Upload'"
+    ]
+    
+    for query in migrations:
+        try:
+            execute_query(query, commit=True)
+        except Exception as e:
+            # Column likely already exists
+            pass
+    print(f"[DATABASE] Migrations complete.", flush=True)
 
 def init_employee_db():
     print(f"[DATABASE] Initializing Employee Panel schema on {DB_TYPE.upper()}...", flush=True)
@@ -539,6 +602,7 @@ def init_employee_db():
         Sync_ID INTEGER PRIMARY KEY AUTOINCREMENT,
         Table_Name VARCHAR(50) NOT NULL,
         Record_ID VARCHAR(100) NOT NULL,
+        Action VARCHAR(20) DEFAULT 'Upload',
         Sync_Status VARCHAR(20) DEFAULT 'Pending',
         Last_Synced DATETIME,
         Device_ID VARCHAR(100)

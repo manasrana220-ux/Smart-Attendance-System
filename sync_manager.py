@@ -89,5 +89,65 @@ class SyncManager:
         except requests.exceptions.RequestException as e:
             return False, str(e)
 
+    def queue_unsynced_records(self):
+        """ Checks all key local tables for untracked records and logs them into sync_metadata """
+        try:
+            import database
+            # 1. Scan attendance
+            local_att = database.execute_query("SELECT ID FROM attendance", fetch_all=True)
+            tracked_att = database.execute_query("SELECT Record_ID FROM sync_metadata WHERE Table_Name = 'attendance'", fetch_all=True)
+            
+            local_att_ids = {str(r["ID"]) for r in local_att} if local_att else set()
+            tracked_att_ids = {str(r["Record_ID"]) for r in tracked_att} if tracked_att else set()
+            
+            pending_att = local_att_ids - tracked_att_ids
+            for rid in pending_att:
+                database.execute_query(
+                    "INSERT INTO sync_metadata (Table_Name, Record_ID, Action, Sync_Status) VALUES (%s, %s, %s, %s)",
+                    ('attendance', rid, 'Upload', 'Pending'),
+                    commit=True
+                )
+                
+            # 2. Scan employees
+            local_emp = database.execute_query("SELECT Employee_ID FROM employees", fetch_all=True)
+            tracked_emp = database.execute_query("SELECT Record_ID FROM sync_metadata WHERE Table_Name = 'employees'", fetch_all=True)
+            
+            local_emp_ids = {str(r["Employee_ID"]) for r in local_emp} if local_emp else set()
+            tracked_emp_ids = {str(r["Record_ID"]) for r in tracked_emp} if tracked_emp else set()
+            
+            pending_emp = local_emp_ids - tracked_emp_ids
+            for rid in pending_emp:
+                database.execute_query(
+                    "INSERT INTO sync_metadata (Table_Name, Record_ID, Action, Sync_Status) VALUES (%s, %s, %s, %s)",
+                    ('employees', rid, 'Upload', 'Pending'),
+                    commit=True
+                )
+                
+            # 3. Scan office_movements
+            local_mov = database.execute_query("SELECT Movement_ID FROM office_movements", fetch_all=True)
+            tracked_mov = database.execute_query("SELECT Record_ID FROM sync_metadata WHERE Table_Name = 'office_movements'", fetch_all=True)
+            
+            local_mov_ids = {str(r["Movement_ID"]) for r in local_mov} if local_mov else set()
+            tracked_mov_ids = {str(r["Record_ID"]) for r in tracked_mov} if tracked_mov else set()
+            
+            pending_mov = local_mov_ids - tracked_mov_ids
+            for rid in pending_mov:
+                database.execute_query(
+                    "INSERT INTO sync_metadata (Table_Name, Record_ID, Action, Sync_Status) VALUES (%s, %s, %s, %s)",
+                    ('office_movements', rid, 'Upload', 'Pending'),
+                    commit=True
+                )
+        except Exception as e:
+            print(f"[SYNC] Error queuing unsynced records: {e}", flush=True)
+
+    def push_sync(self):
+        """ Queues unsynced local records and notifies the worker thread to trigger sync immediately """
+        try:
+            self.queue_unsynced_records()
+            from sync_worker import sync_worker
+            sync_worker.trigger_sync()
+        except Exception as e:
+            print(f"[SYNC] Failed to trigger sync: {e}", flush=True)
+
 # Singleton instance
 sync_manager = SyncManager()

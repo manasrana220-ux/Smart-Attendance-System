@@ -231,6 +231,33 @@ def absent_check_loop():
 
 threading.Thread(target=absent_check_loop, daemon=True).start()
 
+def is_office_closed():
+    try:
+        settings = database.execute_query("SELECT Entry_Time, Exit_Time FROM settings WHERE ID = 1", fetch_one=True)
+        if settings:
+            now = datetime.now()
+            
+            # Check Entry Time
+            if settings.get("Entry_Time"):
+                entry_time_str = str(settings["Entry_Time"])
+                parts = entry_time_str.split(':')
+                if len(parts) >= 2:
+                    entry_dt = now.replace(hour=int(parts[0]), minute=int(parts[1]), second=int(parts[2]) if len(parts) > 2 else 0, microsecond=0)
+                    if now < entry_dt:
+                        return True
+                        
+            # Check Exit Time
+            if settings.get("Exit_Time"):
+                exit_time_str = str(settings["Exit_Time"])
+                parts = exit_time_str.split(':')
+                if len(parts) >= 2:
+                    exit_dt = now.replace(hour=int(parts[0]), minute=int(parts[1]), second=int(parts[2]) if len(parts) > 2 else 0, microsecond=0)
+                    if now >= exit_dt:
+                        return True
+    except Exception as e:
+        print(f"[ERROR] is_office_closed check failed: {e}", flush=True)
+    return False
+
 # Cleanup thread or method for stale sessions
 def clean_stale_sessions():
     now = time.time()
@@ -351,11 +378,17 @@ def get_users():
 # ----------------- ADMIN LEAVE & MOVEMENT ROUTES -----------------
 @app.route("/api/admin/leaves", methods=["GET"])
 def admin_get_leaves():
-    leaves = database.execute_query(
-        "SELECT l.*, e.Name as Employee_Name, e.Department FROM employee_leaves l LEFT JOIN employees e ON l.Employee_ID = e.Employee_ID ORDER BY l.Applied_Date DESC",
-        fetch_all=True
-    )
-    return jsonify({"success": True, "leaves": leaves if leaves else []})
+    print("[API] GET /api/admin/leaves called", flush=True)
+    try:
+        leaves = database.execute_query(
+            "SELECT l.*, e.Name as Employee_Name, e.Department FROM employee_leaves l LEFT JOIN employees e ON l.Employee_ID = e.Employee_ID ORDER BY l.Applied_Date DESC",
+            fetch_all=True
+        )
+        print(f"[API] Returned {len(leaves) if leaves else 0} leave records", flush=True)
+        return jsonify({"success": True, "leaves": leaves if leaves else []})
+    except Exception as e:
+        print(f"[ERROR] /api/admin/leaves failed: {e}", flush=True)
+        return jsonify({"success": False, "message": str(e), "leaves": []}), 500
 
 @app.route("/api/admin/leaves/update", methods=["POST"])
 def admin_update_leave():
@@ -364,17 +397,20 @@ def admin_update_leave():
         leave_id = data.get("leave_id")
         status = data.get("status")
         remarks = data.get("remarks", "")
+        admin_username = data.get("admin", "Admin") # Ideally from token
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         
-        # We append admin remarks to the reason field or just overwrite status, 
-        # since employee_leaves doesn't have a dedicated remarks field.
-        # Alternatively, we can just update Status.
         database.execute_query(
-            "UPDATE employee_leaves SET Status = %s WHERE Leave_ID = %s",
-            (status, leave_id), commit=True
+            "UPDATE employee_leaves SET Status = %s, Admin_Remarks = %s, Approved_By = %s, Approved_Date = %s WHERE Leave_ID = %s",
+            (status, remarks, admin_username, now, leave_id), commit=True
         )
         
-        # TRIGGER BACKUP
+        # TRIGGER BACKUP & SYNC
         backup_manager.trigger_backup()
+        try:
+            import sync_manager
+            sync_manager.push_sync()
+        except: pass
         
         return jsonify({"success": True, "message": f"Leave {status} successfully."})
     except Exception as e:
@@ -402,16 +438,203 @@ def admin_update_movement():
         data = request.json
         request_id = data.get("request_id")
         status = data.get("status")
+        remarks = data.get("remarks", "")
+        admin_username = data.get("admin", "Admin")
+        now_dt = datetime.now()
+        now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
         
         database.execute_query(
-            "UPDATE movement_requests SET Approval_Status = %s WHERE Request_ID = %s",
-            (status, request_id), commit=True
+            "UPDATE movement_requests SET Approval_Status = %s, Admin_Remarks = %s, Approved_By = %s, Approved_Date = %s WHERE Request_ID = %s",
+            (status, remarks, admin_username, now_str, request_id), commit=True
         )
         
-        # TRIGGER BACKUP
+        # If Approved, create an active office_movements record
+        if status == "Approved":
+            # get request details
+            req = database.execute_query("SELECT * FROM movement_requests WHERE Request_ID = %s", (request_id,), fetch_one=True)
+            if req:
+                database.execute_query(
+                    "INSERT INTO office_movements (Employee_ID, Date, Exit_Time, Reason, Status) VALUES (%s, %s, %s, %s, %s)",
+                    (req["Employee_ID"], now_dt.strftime("%Y-%m-%d"), now_dt.strftime("%H:%M:%S"), req["Reason"], "Outside"),
+                    commit=True
+                )
+        
+        # TRIGGER BACKUP & SYNC
         backup_manager.trigger_backup()
+        try:
+            import sync_manager
+            sync_manager.push_sync()
+        except: pass
         
         return jsonify({"success": True, "message": f"Movement request {status}."})
+    except Exception as e:
+        return jsonify({"success": False, "message": str(e)}), 500
+
+
+@app.route("/api/admin/movements/return", methods=["POST"])
+def admin_mark_movement_returned():
+    try:
+        data = request.json
+        movement_id = data.get("movement_id")
+        
+        now = datetime.now()
+        time_str = now.strftime("%H:%M:%S")
+        
+        database.execute_query(
+            "UPDATE office_movements SET Return_Time = %s, Status = 'Returned' WHERE Movement_ID = %s",
+            (time_str, movement_id), commit=True
+        )
+        
+        # TRIGGER BACKUP & SYNC
+        import backup_manager
+        backup_manager.trigger_backup()
+        try:
+            import sync_manager
+            sync_manager.push_sync()
+        except: pass
+        
+        return jsonify({"success": True, "message": "Movement marked as returned successfully."})
+    except Exception as e:
+        return jsonify({"success": False, "message": str(e)}), 500
+
+@app.route("/api/admin/sync/status", methods=["GET"])
+def admin_sync_status():
+    try:
+        stats = database.execute_query("""
+            SELECT 
+                SUM(CASE WHEN Sync_Status = 'Pending' AND Action = 'Upload' THEN 1 ELSE 0 END) as pending_uploads,
+                SUM(CASE WHEN Sync_Status = 'Pending' AND Action = 'Download' THEN 1 ELSE 0 END) as pending_downloads,
+                SUM(CASE WHEN Sync_Status = 'Failed' THEN 1 ELSE 0 END) as failed_records,
+                SUM(CASE WHEN Sync_Status = 'Conflict' THEN 1 ELSE 0 END) as conflict_records,
+                MAX(Last_Synced) as last_synced
+            FROM sync_metadata
+        """, fetch_one=True)
+        
+        from sync_worker import sync_worker
+        
+        return jsonify({
+            "success": True,
+            "status": {
+                "internet_connected": True,
+                "last_synced": (stats.get('last_synced') if stats else None) or 'Never',
+                "pending_uploads": (stats.get('pending_uploads') if stats else 0) or 0,
+                "pending_downloads": (stats.get('pending_downloads') if stats else 0) or 0,
+                "failed_records": (stats.get('failed_records') if stats else 0) or 0,
+                "conflict_records": (stats.get('conflict_records') if stats else 0) or 0,
+                "daemon_status": 'Active' if sync_worker.running else 'Offline'
+            }
+        })
+    except Exception as e:
+        return jsonify({"success": False, "message": str(e)}), 500
+
+@app.route("/api/admin/sync/trigger", methods=["POST"])
+def admin_sync_trigger():
+    try:
+        from sync_worker import sync_worker
+        sync_worker.trigger_sync()
+        return jsonify({"success": True})
+    except Exception as e:
+        return jsonify({"success": False, "message": str(e)}), 500
+
+@app.route("/api/admin/devices", methods=["GET"])
+def admin_get_devices():
+    try:
+        devices = database.execute_query(
+            "SELECT * FROM user_devices ORDER BY Login_Time DESC LIMIT 50",
+            fetch_all=True
+        )
+        formatted = []
+        if devices:
+            for d in devices:
+                formatted.append({
+                    "Session_ID": d.get("Device_ID"),
+                    "Device": d.get("Device_Type"),
+                    "Device_Name": d.get("Device_Name"),
+                    "User_ID": d.get("User_ID"),
+                    "IP_Address": "Local",
+                    "Login_Time": d.get("Login_Time"),
+                    "Last_Active": d.get("Last_Active") or d.get("Login_Time"),
+                    "Status": d.get("Status")
+                })
+        return jsonify({"success": True, "devices": formatted})
+    except Exception as e:
+        return jsonify({"success": False, "message": str(e)}), 500
+
+@app.route("/api/admin/devices/rename", methods=["POST"])
+def admin_rename_device():
+    try:
+        data = request.json
+        session_id = data.get('session_id')
+        new_name = data.get('new_name')
+        database.execute_query(
+            "UPDATE user_devices SET Device_Name = %s WHERE Device_ID = %s",
+            (new_name, session_id), commit=True
+        )
+        return jsonify({"success": True})
+    except Exception as e:
+        return jsonify({"success": False, "message": str(e)}), 500
+
+@app.route("/api/admin/devices/logout", methods=["POST"])
+def admin_logout_device():
+    try:
+        data = request.json
+        session_id = data.get('session_id')
+        database.execute_query(
+            "UPDATE user_devices SET Status = 'Logged Out' WHERE Device_ID = %s",
+            (session_id,), commit=True
+        )
+        return jsonify({"success": True})
+    except Exception as e:
+        return jsonify({"success": False, "message": str(e)}), 500
+
+@app.route("/api/admin/notices", methods=["GET"])
+def admin_get_notices():
+    try:
+        notices = database.execute_query(
+            "SELECT * FROM notices ORDER BY Created_Time DESC",
+            fetch_all=True
+        )
+        return jsonify({"success": True, "notices": notices if notices else []})
+    except Exception as e:
+        return jsonify({"success": False, "message": str(e)}), 500
+
+@app.route("/api/admin/notices", methods=["POST"])
+def admin_create_notice():
+    try:
+        data = request.json
+        title = data.get("title")
+        message = data.get("message")
+        created_by = data.get("created_by", "Admin")
+        
+        if not title or not message:
+            return jsonify({"success": False, "message": "Title and Message are required"}), 400
+            
+        database.execute_query(
+            "INSERT INTO notices (Title, Message, Created_By) VALUES (%s, %s, %s)",
+            (title, message, created_by),
+            commit=True
+        )
+        
+        # Trigger backup and sync
+        backup_manager.trigger_backup()
+        try:
+            import sync_manager
+            sync_manager.push_sync()
+        except: pass
+        
+        return jsonify({"success": True, "message": "Notice published successfully."})
+    except Exception as e:
+        return jsonify({"success": False, "message": str(e)}), 500
+
+@app.route("/api/admin/notices/<int:notice_id>", methods=["DELETE"])
+def admin_delete_notice(notice_id):
+    try:
+        database.execute_query(
+            "DELETE FROM notices WHERE Notice_ID = %s",
+            (notice_id,),
+            commit=True
+        )
+        return jsonify({"success": True, "message": "Notice deleted successfully."})
     except Exception as e:
         return jsonify({"success": False, "message": str(e)}), 500
 
@@ -574,6 +797,8 @@ def process_frame():
         face_encodings = face_recognition.face_encodings(rgb_small_frame, face_locations)
         
         face_detected = len(face_locations) > 0
+        if face_detected and is_office_closed():
+            return jsonify({"error": "Office is closed"}), 400
         face_matched = False
         employee_name = "Unknown"
         employee_id = ""
@@ -684,17 +909,8 @@ def process_frame():
                 
         fingers_verified = (finger_count == 5)
         
-        # 5. CHECK IF ALREADY MARKED
+        # 5. REMOVED ALREADY MARKED BLOCK (Multiple scans allowed)
         already_marked = False
-        if face_matched and employee_id:
-            today = date.today().strftime("%Y-%m-%d")
-            record = database.execute_query(
-                "SELECT * FROM attendance WHERE Employee_ID = %s AND Date = %s",
-                (employee_id, today),
-                fetch_one=True
-            )
-            if record:
-                already_marked = True
                 
         return jsonify({
             "face_detected": face_detected,
@@ -718,6 +934,8 @@ def process_frame():
 
 @app.route("/api/attendance/record", methods=["POST"])
 def record_attendance():
+    if is_office_closed():
+        return jsonify({"success": False, "message": "Office is closed"}), 400
     try:
         data = request.json
         emp_id = data.get("employee_id")
@@ -729,36 +947,68 @@ def record_attendance():
             
         today_str = date.today().strftime("%Y-%m-%d")
         
-        # Check duplicate
-        existing = database.execute_query(
-            "SELECT * FROM attendance WHERE Employee_ID = %s AND Date = %s",
+        # 1. Check if Employee is Currently Outside on an Approved Movement
+        active_movement = database.execute_query(
+            "SELECT Movement_ID FROM office_movements WHERE Employee_ID = %s AND Date = %s AND Status = 'Outside' ORDER BY Exit_Time DESC LIMIT 1",
             (emp_id, today_str),
             fetch_one=True
         )
-        if existing:
-            return jsonify({"success": True, "message": "Attendance already recorded today."})
+        
+        now = datetime.now()
+        time_str = now.strftime("%H:%M:%S")
+        timestamp = now.strftime("%Y%m%d_%H%M%S")
+        
+        status = "IN"
+        
+        if active_movement:
+            status = "IN_RETURN"
+            # Update the movement record
+            database.execute_query(
+                "UPDATE office_movements SET Return_Time = %s, Status = 'Returned' WHERE Movement_ID = %s",
+                (time_str, active_movement['Movement_ID']),
+                commit=True
+            )
+        else:
+            # 2. Regular Attendance (Toggle IN/OUT)
+            last_record = database.execute_query(
+                "SELECT Status FROM attendance WHERE Employee_ID = %s AND Date = %s ORDER BY Time DESC LIMIT 1",
+                (emp_id, today_str),
+                fetch_one=True
+            )
             
+            if last_record:
+                last_status = last_record['Status']
+                if last_status in ['IN', 'Present', 'IN_RETURN']:
+                    status = "OUT"
+                elif last_status == 'OUT':
+                    status = "IN"
+            else:
+                status = "IN"
+
         # Save snapshot
         img_data = base64.b64decode(frame_b64.split(",")[1] if "," in frame_b64 else frame_b64)
         emp_folder = os.path.join(CAPTURE_DIR, name.replace(" ", "_"))
         if not os.path.exists(emp_folder):
             os.makedirs(emp_folder)
             
-        now = datetime.now()
-        timestamp = now.strftime("%Y%m%d_%H%M%S")
         filename = f"{name.replace(' ', '_')}_{timestamp}.jpg"
         filepath = os.path.join(emp_folder, filename)
         
         with open(filepath, "wb") as f:
             f.write(img_data)
             
-        # Record in database
-        time_str = now.strftime("%H:%M:%S")
+        # Record in database (Never overwrite previous)
         database.execute_query(
             "INSERT INTO attendance (Employee_ID, Name, Date, Time, Status, Captured_Image) VALUES (%s, %s, %s, %s, %s, %s)",
-            (emp_id, name, today_str, time_str, "Present", filepath.replace('\\', '/')),
+            (emp_id, name, today_str, time_str, status, filepath.replace('\\', '/')),
             commit=True
         )
+        
+        # TRIGGER SYNC
+        try:
+            import sync_manager
+            sync_manager.push_sync()
+        except: pass
         
         # Check settings for email
         settings = database.execute_query("SELECT Emails_Enabled FROM settings WHERE ID = 1", fetch_one=True)

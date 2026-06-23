@@ -25,11 +25,20 @@ let backendManager = new BackendManager();
 const isDev = !app.isPackaged && !__dirname.includes('app.asar');
 let selectedPort = 5000;
 
+// Resolve app icon path (works both in dev and packaged)
+function getIconPath() {
+  if (app.isPackaged) {
+    return path.join(process.resourcesPath, 'app', 'public', 'favicon.ico');
+  }
+  return path.join(__dirname, '../public/favicon.ico');
+}
+
 function createLoadingWindow() {
   loadingWindow = new BrowserWindow({
     width: 650,
     height: 500,
     frame: false,
+    icon: getIconPath(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false,
@@ -91,11 +100,13 @@ function createMainWindow() {
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 720,
+    icon: getIconPath(),
     webPreferences: {
       nodeIntegration: true,
       contextIsolation: false
     },
     autoHideMenuBar: true,
+    title: 'Smart Attend',
   });
 
   // Update base URL based on selected port

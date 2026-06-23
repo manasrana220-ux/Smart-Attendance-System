@@ -3,6 +3,7 @@ import { API_URL } from '../../App';
 
 const EmployeeMovement = ({ employee }) => {
   const [movements, setMovements] = useState([]);
+  const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [reason, setReason] = useState('');
   const [expectedReturn, setExpectedReturn] = useState('');
@@ -17,8 +18,10 @@ const EmployeeMovement = ({ employee }) => {
       const res = await fetch(`${API_URL}/api/employee/movement`, {
         headers: { 'Authorization': `Bearer ${localStorage.getItem('employeeToken')}` }
       });
-      const data = await res.json();
-      if (data.success) setMovements(data.movements);
+      if (data.success) {
+        setMovements(data.movements);
+        setRequests(data.requests || []);
+      }
     } catch (err) {
       console.error(err);
     } finally {
@@ -39,7 +42,7 @@ const EmployeeMovement = ({ employee }) => {
       });
       const data = await res.json();
       if (data.success) {
-        alert('Movement recorded successfully!');
+        alert('Movement request submitted successfully!');
         setReason('');
         setExpectedReturn('');
         setRemarks('');
@@ -76,7 +79,7 @@ const EmployeeMovement = ({ employee }) => {
             <label className="form-label">Remarks (Optional)</label>
             <input type="text" className="form-input" value={remarks} onChange={e => setRemarks(e.target.value)} />
           </div>
-          <button type="submit" className="btn btn-primary" style={{ alignSelf: 'flex-start' }}>Submit Request & Exit</button>
+          <button type="submit" className="btn btn-primary" style={{ alignSelf: 'flex-start' }}>Submit Request</button>
         </form>
       </div>
 
@@ -104,6 +107,39 @@ const EmployeeMovement = ({ employee }) => {
                 </tr>
               ))}
               {movements.length === 0 && <tr><td colSpan="5" style={{textAlign:'center'}}>No records found</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="glass-card">
+        <h3 style={{ marginBottom: '20px' }}>Movement Requests</h3>
+        <div className="table-container">
+          <table className="custom-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Reason</th>
+                <th>Expected Return</th>
+                <th>Status</th>
+                <th>Admin Remarks</th>
+              </tr>
+            </thead>
+            <tbody>
+              {requests.map((req, i) => (
+                <tr key={i}>
+                  <td>{req.Request_Time}</td>
+                  <td>{req.Reason}</td>
+                  <td>{req.Expected_Return_Time}</td>
+                  <td>
+                    <span className={`badge ${req.Approval_Status === 'Approved' ? 'success' : req.Approval_Status === 'Rejected' ? 'error' : 'warning'}`}>
+                      {req.Approval_Status}
+                    </span>
+                  </td>
+                  <td style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{req.Admin_Remarks || '-'}</td>
+                </tr>
+              ))}
+              {requests.length === 0 && <tr><td colSpan="5" style={{textAlign:'center'}}>No requests found</td></tr>}
             </tbody>
           </table>
         </div>

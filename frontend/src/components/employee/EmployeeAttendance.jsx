@@ -36,7 +36,7 @@ const EmployeeAttendance = ({ employee }) => {
               <thead>
                 <tr>
                   <th>Date</th>
-                  <th>Check-In Time</th>
+                  <th>Time</th>
                   <th>Status</th>
                 </tr>
               </thead>
@@ -46,7 +46,16 @@ const EmployeeAttendance = ({ employee }) => {
                     <td>{rec.Date}</td>
                     <td>{rec.Time}</td>
                     <td>
-                      <span className={`badge ${rec.Status === 'Present' ? 'success' : 'error'}`}>
+                      <span style={{
+                        padding: '4px 10px',
+                        borderRadius: '20px',
+                        fontSize: '0.85rem',
+                        fontWeight: 500,
+                        background: (rec.Status === 'Present' || rec.Status === 'IN') ? 'rgba(16, 185, 129, 0.1)' : 
+                                  rec.Status === 'IN_RETURN' ? 'rgba(59, 130, 246, 0.1)' : 'rgba(239, 68, 68, 0.1)',
+                        color: (rec.Status === 'Present' || rec.Status === 'IN') ? '#10b981' : 
+                               rec.Status === 'IN_RETURN' ? '#3b82f6' : '#ef4444'
+                      }}>
                         {rec.Status}
                       </span>
                     </td>

@@ -39,6 +39,19 @@ def verify_token(req):
             return None
     return None
 
+from functools import wraps
+
+def token_required(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        emp_id = verify_token(request)
+        if not emp_id:
+            return jsonify({"success": False, "message": "Unauthorized"}), 401
+        current_user = {"Employee_ID": emp_id}
+        return f(current_user, *args, **kwargs)
+    return decorated
+
+
 def is_password_strong(password):
     if len(password) < 8:
         return False
@@ -351,14 +364,7 @@ def get_dashboard():
         "movement_status": movement_status
     })
 
-@employee_bp.route('/analytics', methods=['GET'])
-def get_analytics():
-    emp_id = verify_token(request)
-    if not emp_id:
-        return jsonify({"success": False, "message": "Unauthorized"}), 401
-        
-    analytics_data = employee_ai.get_employee_analytics(emp_id)
-    return jsonify({"success": True, "analytics": analytics_data})
+
 
 @employee_bp.route('/attendance', methods=['GET'])
 def get_attendance():
@@ -386,8 +392,13 @@ def apply_leave():
         commit=True
     )
     
-    # TRIGGER BACKUP
+    # TRIGGER BACKUP & SYNC
+    import backup_manager
     backup_manager.trigger_backup()
+    try:
+        import sync_manager
+        sync_manager.push_sync()
+    except: pass
     
     return jsonify({"success": True, "message": "Leave applied successfully"})
 
@@ -417,18 +428,17 @@ def request_movement():
         commit=True
     )
     
-    # Auto-approve for demo
-    database.execute_query(
-        """INSERT INTO office_movements (Employee_ID, Date, Exit_Time, Reason, Verification_Method, Status)
-           VALUES (%s, %s, %s, %s, %s, %s)""",
-        (emp_id, datetime.date.today().strftime("%Y-%m-%d"), datetime.datetime.now().strftime("%H:%M:%S"), data.get('reason'), "Manual", "Outside"),
-        commit=True
-    )
+    # Auto-approve for demo REMOVED
     
-    # TRIGGER BACKUP
+    # TRIGGER BACKUP & SYNC
+    import backup_manager
     backup_manager.trigger_backup()
+    try:
+        import sync_manager
+        sync_manager.push_sync()
+    except: pass
     
-    return jsonify({"success": True, "message": "Outside request submitted"})
+    return jsonify({"success": True, "message": "Outside request submitted. Pending Admin approval."})
 
 @employee_bp.route('/movement', methods=['GET'])
 def get_movements():
@@ -440,15 +450,13 @@ def get_movements():
         "SELECT * FROM office_movements WHERE Employee_ID = %s ORDER BY Movement_ID DESC",
         (emp_id,), fetch_all=True
     )
-    return jsonify({"success": True, "movements": movements})
+    requests = database.execute_query(
+        "SELECT * FROM movement_requests WHERE Employee_ID = %s ORDER BY Request_ID DESC",
+        (emp_id,), fetch_all=True
+    )
+    return jsonify({"success": True, "movements": movements if movements else [], "requests": requests if requests else []})
 
-@employee_bp.route('/notifications', methods=['GET'])
-def get_notifications():
-    emp_id = verify_token(request)
-    if not emp_id:
-        return jsonify({"success": False, "message": "Unauthorized"}), 401
-        
-    return jsonify({"success": True, "notifications": notifications})
+
 
 @employee_bp.route('/register/validate-id', methods=['POST'])
 def validate_registration_id():
@@ -858,6 +866,18 @@ def mark_notification_read(current_user):
         )
     
     return jsonify({"success": True})
+
+@employee_bp.route('/notices', methods=['GET'])
+@token_required
+def get_employee_notices(current_user):
+    try:
+        notices = database.execute_query(
+            "SELECT * FROM notices ORDER BY Created_Time DESC",
+            fetch_all=True
+        )
+        return jsonify({"success": True, "notices": notices if notices else []})
+    except Exception as e:
+        return jsonify({"success": False, "message": str(e)}), 500
 
 @employee_bp.route('/auth/logout', methods=['POST'])
 def employee_logout():

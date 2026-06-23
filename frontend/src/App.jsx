@@ -9,11 +9,15 @@ import AdminForgotPassword from './components/admin/AdminForgotPassword';
 import AdminOTPVerification from './components/admin/AdminOTPVerification';
 import AdminLeaveManagement from './components/admin/AdminLeaveManagement';
 import AdminMovementManagement from './components/admin/AdminMovementManagement';
+import AdminSync from './components/admin/AdminSync';
+import AdminNotice from './components/admin/AdminNotice';
 import ResetPassword from './components/auth/ResetPassword';
 
+
 // API BASE URL
+const getHost = () => localStorage.getItem('backendHost') || '127.0.0.1';
 const getPort = () => localStorage.getItem('backendPort') || '5000';
-export const API_URL = `http://127.0.0.1:${getPort()}`;
+export const API_URL = `http://${getHost()}:${getPort()}`;
 
 export default function App() {
   const [adminUser, setAdminUser] = useState(() => localStorage.getItem('adminUser') || null);
@@ -34,7 +38,7 @@ export default function App() {
     }
     localStorage.setItem('theme', theme);
   }, [theme]);
-  
+
   // Auth Form State
   const [isRegisterMode, setIsRegisterMode] = useState(false);
   const [loginUsername, setLoginUsername] = useState('');
@@ -107,13 +111,14 @@ export default function App() {
   const [sysExitHour, setSysExitHour] = useState('05');
   const [sysExitMinute, setSysExitMinute] = useState('00');
   const [sysExitAmPm, setSysExitAmPm] = useState('PM');
-  
+
   const [sysEmailsEnabled, setSysEmailsEnabled] = useState(false);
   const [emailLogs, setEmailLogs] = useState([]);
   const [sysSettingsMsg, setSysSettingsMsg] = useState({ type: '', text: '' });
 
-  const [settingsHost, setSettingsHost] = useState('127.0.0.1');
-  const [settingsPort, setSettingsPort] = useState('5000');
+  const [settingsHost, setSettingsHost] = useState(() => localStorage.getItem('backendHost') || '127.0.0.1');
+  const [settingsPort, setSettingsPort] = useState(() => localStorage.getItem('backendPort') || '5000');
+  const [serverSettingsMsg, setServerSettingsMsg] = useState({ type: '', text: '' });
   const [adminProfileUser, setAdminProfileUser] = useState('');
   const [adminProfilePassword, setAdminProfilePassword] = useState('');
 
@@ -143,7 +148,7 @@ export default function App() {
   const blinkFailedCounterRef = useRef(0);
   const lastFaceDetectedTimeRef = useRef(null);
   const multipleFacesAnnouncedRef = useRef(false);
-  
+
   const [showWarningOverlay, setShowWarningOverlay] = useState(false);
   const [activePopup, setActivePopup] = useState(null);
   const [showVerificationCard, setShowVerificationCard] = useState(false);
@@ -151,13 +156,13 @@ export default function App() {
   // Helper to show warning/error modals with voice announcements
   const showPopup = (type, title, message, voiceText) => {
     if (popupActiveRef.current || successActiveRef.current) return;
-    
+
     popupActiveRef.current = true;
     warningActiveRef.current = true; // Block frame sender loop
     const id = Date.now();
     setActivePopup({ type, title, message, id });
     announceVoice(voiceText);
-    
+
     setTimeout(() => {
       setActivePopup(current => {
         if (current && current.id === id) {
@@ -294,7 +299,7 @@ export default function App() {
         setSysExitHour(h); setSysExitMinute(m); setSysExitAmPm(ampm);
       }
       setSysEmailsEnabled(data.Emails_Enabled === 1);
-      
+
       const logsRes = await fetch(`${API_URL}/api/email-logs`);
       const logsData = await logsRes.json();
       if (Array.isArray(logsData)) setEmailLogs(logsData);
@@ -306,18 +311,18 @@ export default function App() {
   const saveSysSettings = async (e) => {
     e.preventDefault();
     setSysSettingsMsg({ type: '', text: '' });
-    
+
     // Validation
     const entry24Str = formatTimeTo24h(sysEntryHour, sysEntryMinute, sysEntryAmPm);
     const exit24Str = formatTimeTo24h(sysExitHour, sysExitMinute, sysExitAmPm);
-    
+
     const entryDate = new Date(`1970-01-01T${entry24Str}`);
     const exitDate = new Date(`1970-01-01T${exit24Str}`);
-    
+
     if (exitDate <= entryDate) {
-      setSysSettingsMsg({ 
-        type: 'error', 
-        text: `❌ Invalid Schedule\n\nExit time must be greater than entry time.` 
+      setSysSettingsMsg({
+        type: 'error',
+        text: `❌ Invalid Schedule\n\nExit time must be greater than entry time.`
       });
       return;
     }
@@ -348,13 +353,23 @@ export default function App() {
     }
   };
 
+  const saveServerConfig = (e) => {
+    e.preventDefault();
+    localStorage.setItem('backendHost', settingsHost);
+    localStorage.setItem('backendPort', settingsPort);
+    setServerSettingsMsg({ type: 'success', text: '✅ Server configuration saved! Reloading application to apply changes...' });
+    setTimeout(() => {
+      window.location.reload();
+    }, 1500);
+  };
+
   // Fetch Dashboard Stats
   const fetchDashboardStats = async () => {
     try {
       const res = await fetch(`${API_URL}/api/admin/dashboard-stats`);
       const data = await res.json();
       setStats(data);
-      
+
       // Also fetch recent records (first page of all records)
       const resRecords = await fetch(`${API_URL}/api/admin/records?limit=5`);
       const dataRecords = await resRecords.json();
@@ -455,7 +470,7 @@ export default function App() {
       // Setup continuous frame sender (~5 FPS)
       const sendFrameLoop = () => {
         if (!videoRef.current || !canvasRef.current) return;
-        
+
         // Skip processing if a warning or success popup is currently shown
         if (successActiveRef.current || warningActiveRef.current) {
           processingTimerRef.current = setTimeout(sendFrameLoop, 200);
@@ -467,251 +482,254 @@ export default function App() {
           processingTimerRef.current = setTimeout(sendFrameLoop, 100);
           return;
         }
-        
+
         const canvas = canvasRef.current;
         const ctx = canvas.getContext('2d');
-        
+
         // Draw frame onto canvas
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         const dataUrl = canvas.toDataURL('image/jpeg', 0.7);
-        
+
         fetch(`${API_URL}/api/attendance/process-frame`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ frame: dataUrl, session_id: attendanceSessionId })
         })
-        .then(res => res.json())
-        .then(data => {
-          if (data.error) {
-            setAttendanceError(data.error);
-            return;
-          }
-          setAttendanceState(data);
-          
-          if (data.multiple_faces) {
-            if (!multipleFacesAnnouncedRef.current) {
-              multipleFacesAnnouncedRef.current = true;
-              announceVoice("Multiple faces detected. Please ensure only one person is visible.");
+          .then(res => res.json())
+          .then(data => {
+            if (data.error) {
+              setAttendanceError(data.error);
+              if (data.error === "Office is closed" || data.error === "Office already closed") {
+                showPopup('warning', 'Office is closed', 'Office is closed.', 'Office is closed.');
+              }
+              return;
             }
-          } else {
-            if (!window.speechSynthesis || !window.speechSynthesis.speaking) {
-              multipleFacesAnnouncedRef.current = false;
-            }
-          }
-          
-          // Manage auto-show/hide of the verification card
-          if (data.face_detected) {
-            lastFaceDetectedTimeRef.current = Date.now();
-            setShowVerificationCard(true);
-          } else {
-            if (lastFaceDetectedTimeRef.current && Date.now() - lastFaceDetectedTimeRef.current > 2000) {
-              lastFaceDetectedTimeRef.current = null;
-              setShowVerificationCard(false);
-              
-              // Reset all verification states
-              setAttendanceState({
-                face_detected: false,
-                face_matched: false,
-                employee_name: '',
-                employee_id: '',
-                face_confidence: 0,
-                eye_status: 'Eyes Open',
-                blink_count: 0,
-                blink_verified: false,
-                hand_detected: 'No',
-                finger_count: 0,
-                fingers_verified: false,
-                already_marked: false,
-                multiple_faces: false
-              });
-              
-              // Reset backend session
-              fetch(`${API_URL}/api/attendance/reset-session`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ session_id: attendanceSessionId })
-              });
-            }
-          }
-          
-          // Clear and draw hand landmarks if available
-          const lmCanvas = landmarkCanvasRef.current;
-          if (lmCanvas) {
-            const lmCtx = lmCanvas.getContext('2d');
-            lmCtx.clearRect(0, 0, lmCanvas.width, lmCanvas.height);
-            
-            if (data.hand_landmarks && data.hand_landmarks.length > 0) {
-              data.hand_landmarks.forEach(landmarks => {
-                const connections = [
-                  [0, 1], [1, 2], [2, 3], [3, 4],
-                  [0, 5], [5, 6], [6, 7], [7, 8],
-                  [9, 10], [10, 11], [11, 12],
-                  [13, 14], [14, 15], [15, 16],
-                  [0, 17], [17, 18], [18, 19], [19, 20],
-                  [5, 9], [9, 13], [13, 17]
-                ];
-                
-                // Draw connections
-                lmCtx.strokeStyle = '#6366f1';
-                lmCtx.lineWidth = 3;
-                connections.forEach(([start, end]) => {
-                  const pStart = landmarks[start];
-                  const pEnd = landmarks[end];
-                  if (pStart && pEnd) {
-                    lmCtx.beginPath();
-                    lmCtx.moveTo(pStart.x * lmCanvas.width, pStart.y * lmCanvas.height);
-                    lmCtx.lineTo(pEnd.x * lmCanvas.width, pEnd.y * lmCanvas.height);
-                    lmCtx.stroke();
-                  }
-                });
-                
-                // Draw joints
-                landmarks.forEach((lm, idx) => {
-                  lmCtx.beginPath();
-                  if ([4, 8, 12, 16, 20].includes(idx)) {
-                    lmCtx.fillStyle = '#10b981';
-                    lmCtx.arc(lm.x * lmCanvas.width, lm.y * lmCanvas.height, 6, 0, 2 * Math.PI);
-                  } else {
-                    lmCtx.fillStyle = '#f43f5e';
-                    lmCtx.arc(lm.x * lmCanvas.width, lm.y * lmCanvas.height, 4, 0, 2 * Math.PI);
-                  }
-                  lmCtx.fill();
-                });
-              });
-            }
-          }
-          
-          // Print logs in browser console
-          if (data.face_detected) {
-            console.log("[INFO] Face Detected");
-            console.log(`[INFO] Face Match = ${data.face_confidence}%`);
-          }
-          if (data.hand_detected === "Yes") {
-            console.log("[INFO] Hand Detected");
-            console.log(`[INFO] Finger Count = ${data.finger_count}`);
-          }
-          if (data.blink_verified) {
-            console.log("[INFO] Blink Verified");
-          }
+            setAttendanceState(data);
 
-          // 1. Unrecognized Face Warning Voice
-          if (data.face_detected && (!data.face_matched || data.face_confidence < 80) && !data.multiple_faces) {
-            unrecognizedCounterRef.current += 1;
-            if (unrecognizedCounterRef.current === 1) {
-              announceVoice("Unknown person detected. Attendance rejected.");
+            if (data.multiple_faces) {
+              if (!multipleFacesAnnouncedRef.current) {
+                multipleFacesAnnouncedRef.current = true;
+                announceVoice("Multiple faces detected. Please ensure only one person is visible.");
+              }
+            } else {
+              if (!window.speechSynthesis || !window.speechSynthesis.speaking) {
+                multipleFacesAnnouncedRef.current = false;
+              }
             }
-          } else {
-            if (!window.speechSynthesis || !window.speechSynthesis.speaking) {
-              unrecognizedCounterRef.current = 0;
-            }
-          }
 
-          // 2. Already Marked Today Warning Popup
-          if (data.face_matched && data.face_confidence >= 80 && data.already_marked && data.fingers_verified && !data.multiple_faces) {
-            showPopup('warning', 'Attendance Already Recorded Today', '', 'Attendance already recorded today.');
+            // Manage auto-show/hide of the verification card
+            if (data.face_detected) {
+              lastFaceDetectedTimeRef.current = Date.now();
+              setShowVerificationCard(true);
+            } else {
+              if (lastFaceDetectedTimeRef.current && Date.now() - lastFaceDetectedTimeRef.current > 2000) {
+                lastFaceDetectedTimeRef.current = null;
+                setShowVerificationCard(false);
+
+                // Reset all verification states
+                setAttendanceState({
+                  face_detected: false,
+                  face_matched: false,
+                  employee_name: '',
+                  employee_id: '',
+                  face_confidence: 0,
+                  eye_status: 'Eyes Open',
+                  blink_count: 0,
+                  blink_verified: false,
+                  hand_detected: 'No',
+                  finger_count: 0,
+                  fingers_verified: false,
+                  already_marked: false,
+                  multiple_faces: false
+                });
+
+                // Reset backend session
+                fetch(`${API_URL}/api/attendance/reset-session`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ session_id: attendanceSessionId })
+                });
+              }
+            }
+
+            // Clear and draw hand landmarks if available
+            const lmCanvas = landmarkCanvasRef.current;
             if (lmCanvas) {
               const lmCtx = lmCanvas.getContext('2d');
               lmCtx.clearRect(0, 0, lmCanvas.width, lmCanvas.height);
-            }
-            return;
-          }
 
-          // 3. Please Show All Five Fingers Error Popup
-          if (data.face_matched && data.face_confidence >= 80 && !data.already_marked && data.hand_detected === 'Yes' && !data.fingers_verified && !data.multiple_faces) {
-            lessFingersCounterRef.current += 1;
-            if (lessFingersCounterRef.current >= 5) {
-              lessFingersCounterRef.current = 0;
-              showPopup('error', 'Please Show All Five Fingers', '', 'Please show all five fingers.');
-              if (lmCanvas) {
-                const lmCtx = lmCanvas.getContext('2d');
-                lmCtx.clearRect(0, 0, lmCanvas.width, lmCanvas.height);
-              }
-              return;
-            }
-          } else {
-            lessFingersCounterRef.current = 0;
-          }
+              if (data.hand_landmarks && data.hand_landmarks.length > 0) {
+                data.hand_landmarks.forEach(landmarks => {
+                  const connections = [
+                    [0, 1], [1, 2], [2, 3], [3, 4],
+                    [0, 5], [5, 6], [6, 7], [7, 8],
+                    [9, 10], [10, 11], [11, 12],
+                    [13, 14], [14, 15], [15, 16],
+                    [0, 17], [17, 18], [18, 19], [19, 20],
+                    [5, 9], [9, 13], [13, 17]
+                  ];
 
-          // 4. Eye Blink Verification Failed Error Popup
-          if (data.face_matched && data.face_confidence >= 80 && !data.already_marked && data.fingers_verified && !data.blink_verified && !data.multiple_faces) {
-            blinkFailedCounterRef.current += 1;
-            if (blinkFailedCounterRef.current >= 5) {
-              blinkFailedCounterRef.current = 0;
-              showPopup('error', 'Eye Blink Verification Failed', '', 'Eye blink verification failed.');
-              if (lmCanvas) {
-                const lmCtx = lmCanvas.getContext('2d');
-                lmCtx.clearRect(0, 0, lmCanvas.width, lmCanvas.height);
-              }
-              return;
-            }
-          } else {
-            blinkFailedCounterRef.current = 0;
-          }
-          
-          // Trigger Attendance if conditions satisfied
-          if (data.face_matched && data.face_confidence >= 80 && data.blink_verified && data.fingers_verified && !data.already_marked && !data.multiple_faces) {
-            if (!ttsAnnouncedRef.current) {
-              ttsAnnouncedRef.current = true;
-              successActiveRef.current = true;
-              
-              // Call Record Attendance immediately
-              fetch(`${API_URL}/api/attendance/record`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  employee_id: data.employee_id,
-                  name: data.employee_name,
-                  frame: dataUrl
-                })
-              })
-              .then(res => res.json())
-              .then(recordRes => {
-                if (recordRes.success) {
-                  setSuccessEmpName(data.employee_name);
-                  setShowSuccessOverlay(true);
-                  announceVoice(`Attendance taken successfully. Welcome ${data.employee_name}`);
-                  
-                  // Reset session on backend
-                  fetch(`${API_URL}/api/attendance/reset-session`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ session_id: attendanceSessionId })
+                  // Draw connections
+                  lmCtx.strokeStyle = '#6366f1';
+                  lmCtx.lineWidth = 3;
+                  connections.forEach(([start, end]) => {
+                    const pStart = landmarks[start];
+                    const pEnd = landmarks[end];
+                    if (pStart && pEnd) {
+                      lmCtx.beginPath();
+                      lmCtx.moveTo(pStart.x * lmCanvas.width, pStart.y * lmCanvas.height);
+                      lmCtx.lineTo(pEnd.x * lmCanvas.width, pEnd.y * lmCanvas.height);
+                      lmCtx.stroke();
+                    }
                   });
-                  
-                  // Clear landmark canvas visually
-                  if (lmCanvas) {
-                    const lmCtx = lmCanvas.getContext('2d');
-                    lmCtx.clearRect(0, 0, lmCanvas.width, lmCanvas.height);
-                  }
-                  
-                  setTimeout(() => {
-                    setShowSuccessOverlay(false);
+
+                  // Draw joints
+                  landmarks.forEach((lm, idx) => {
+                    lmCtx.beginPath();
+                    if ([4, 8, 12, 16, 20].includes(idx)) {
+                      lmCtx.fillStyle = '#10b981';
+                      lmCtx.arc(lm.x * lmCanvas.width, lm.y * lmCanvas.height, 6, 0, 2 * Math.PI);
+                    } else {
+                      lmCtx.fillStyle = '#f43f5e';
+                      lmCtx.arc(lm.x * lmCanvas.width, lm.y * lmCanvas.height, 4, 0, 2 * Math.PI);
+                    }
+                    lmCtx.fill();
+                  });
+                });
+              }
+            }
+
+            // Print logs in browser console
+            if (data.face_detected) {
+              console.log("[INFO] Face Detected");
+              console.log(`[INFO] Face Match = ${data.face_confidence}%`);
+            }
+            if (data.hand_detected === "Yes") {
+              console.log("[INFO] Hand Detected");
+              console.log(`[INFO] Finger Count = ${data.finger_count}`);
+            }
+            if (data.blink_verified) {
+              console.log("[INFO] Blink Verified");
+            }
+
+            // 1. Unrecognized Face Warning Voice
+            if (data.face_detected && (!data.face_matched || data.face_confidence < 80) && !data.multiple_faces) {
+              unrecognizedCounterRef.current += 1;
+              if (unrecognizedCounterRef.current === 1) {
+                announceVoice("Unknown person detected. Attendance rejected.");
+              }
+            } else {
+              if (!window.speechSynthesis || !window.speechSynthesis.speaking) {
+                unrecognizedCounterRef.current = 0;
+              }
+            }
+
+            // 2. Already Marked Today Warning Popup
+            if (data.face_matched && data.face_confidence >= 80 && data.already_marked && data.fingers_verified && !data.multiple_faces) {
+              showPopup('warning', 'Attendance Already Recorded Today', '', 'Attendance already recorded today.');
+              if (lmCanvas) {
+                const lmCtx = lmCanvas.getContext('2d');
+                lmCtx.clearRect(0, 0, lmCanvas.width, lmCanvas.height);
+              }
+              return;
+            }
+
+            // 3. Please Show All Five Fingers Error Popup
+            if (data.face_matched && data.face_confidence >= 80 && !data.already_marked && data.hand_detected === 'Yes' && !data.fingers_verified && !data.multiple_faces) {
+              lessFingersCounterRef.current += 1;
+              if (lessFingersCounterRef.current >= 5) {
+                lessFingersCounterRef.current = 0;
+                showPopup('error', 'Please Show All Five Fingers', '', 'Please show all five fingers.');
+                if (lmCanvas) {
+                  const lmCtx = lmCanvas.getContext('2d');
+                  lmCtx.clearRect(0, 0, lmCanvas.width, lmCanvas.height);
+                }
+                return;
+              }
+            } else {
+              lessFingersCounterRef.current = 0;
+            }
+
+            // 4. Eye Blink Verification Failed Error Popup
+            if (data.face_matched && data.face_confidence >= 80 && !data.already_marked && data.fingers_verified && !data.blink_verified && !data.multiple_faces) {
+              blinkFailedCounterRef.current += 1;
+              if (blinkFailedCounterRef.current >= 5) {
+                blinkFailedCounterRef.current = 0;
+                showPopup('error', 'Eye Blink Verification Failed', '', 'Eye blink verification failed.');
+                if (lmCanvas) {
+                  const lmCtx = lmCanvas.getContext('2d');
+                  lmCtx.clearRect(0, 0, lmCanvas.width, lmCanvas.height);
+                }
+                return;
+              }
+            } else {
+              blinkFailedCounterRef.current = 0;
+            }
+
+            // Trigger Attendance if conditions satisfied
+            if (data.face_matched && data.face_confidence >= 80 && data.blink_verified && data.fingers_verified && !data.already_marked && !data.multiple_faces) {
+              if (!ttsAnnouncedRef.current) {
+                ttsAnnouncedRef.current = true;
+                successActiveRef.current = true;
+
+                // Call Record Attendance immediately
+                fetch(`${API_URL}/api/attendance/record`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    employee_id: data.employee_id,
+                    name: data.employee_name,
+                    frame: dataUrl
+                  })
+                })
+                  .then(res => res.json())
+                  .then(recordRes => {
+                    if (recordRes.success) {
+                      setSuccessEmpName(data.employee_name);
+                      setShowSuccessOverlay(true);
+                      announceVoice(`Attendance taken successfully. Welcome ${data.employee_name}`);
+
+                      // Reset session on backend
+                      fetch(`${API_URL}/api/attendance/reset-session`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ session_id: attendanceSessionId })
+                      });
+
+                      // Clear landmark canvas visually
+                      if (lmCanvas) {
+                        const lmCtx = lmCanvas.getContext('2d');
+                        lmCtx.clearRect(0, 0, lmCanvas.width, lmCanvas.height);
+                      }
+
+                      setTimeout(() => {
+                        setShowSuccessOverlay(false);
+                        successActiveRef.current = false;
+                        ttsAnnouncedRef.current = false;
+                      }, 2500);
+                    } else {
+                      successActiveRef.current = false;
+                      ttsAnnouncedRef.current = false;
+                    }
+                  })
+                  .catch(() => {
                     successActiveRef.current = false;
                     ttsAnnouncedRef.current = false;
-                  }, 2500);
-                } else {
-                  successActiveRef.current = false;
-                  ttsAnnouncedRef.current = false;
-                }
-              })
-              .catch(() => {
-                successActiveRef.current = false;
-                ttsAnnouncedRef.current = false;
-              });
+                  });
+              }
             }
-          }
-        })
-        .catch(err => {
-          console.error("Frame processing fetch error", err);
-        })
-        .finally(() => {
-          processingTimerRef.current = setTimeout(sendFrameLoop, 200); // loop every 200ms
-        });
+          })
+          .catch(err => {
+            console.error("Frame processing fetch error", err);
+          })
+          .finally(() => {
+            processingTimerRef.current = setTimeout(sendFrameLoop, 200); // loop every 200ms
+          });
       };
-      
+
       // Delay loop start slightly to let camera initialize
       const startupTimer = setTimeout(sendFrameLoop, 1000);
-      
+
       return () => {
         clearTimeout(startupTimer);
         clearTimeout(processingTimerRef.current);
@@ -770,13 +788,13 @@ export default function App() {
       setRegMsg({ type: 'error', text: 'Please capture or upload a profile photo.' });
       return;
     }
-    
+
     const name = e.target.elements.regName.value;
     const empId = e.target.elements.regId.value;
     const dept = e.target.elements.regDept.value;
     const email = e.target.elements.regEmail.value;
     const phone = e.target.elements.regPhone.value;
-    
+
     try {
       const res = await fetch(`${API_URL}/api/register`, {
         method: 'POST',
@@ -894,7 +912,7 @@ export default function App() {
   if (isEmployeePortal && !employeeUser) {
     if (employeeAuthView === 'register') {
       return (
-        <EmployeeRegister 
+        <EmployeeRegister
           onNavigateToLogin={() => setEmployeeAuthView('login')}
           onNavigateToOTP={(data) => {
             setOtpData(data);
@@ -905,7 +923,7 @@ export default function App() {
     }
     if (employeeAuthView === 'forgot_password') {
       return (
-        <EmployeeForgotPassword 
+        <EmployeeForgotPassword
           onNavigateToLogin={() => setEmployeeAuthView('login')}
           onNavigateToOTP={(data) => {
             setOtpData(data);
@@ -916,7 +934,7 @@ export default function App() {
     }
     if (employeeAuthView === 'otp' && otpData) {
       return (
-        <EmployeeOTPVerification 
+        <EmployeeOTPVerification
           otpData={otpData}
           onNavigateToLogin={() => setEmployeeAuthView('login')}
           onNavigateToResetPassword={(data) => {
@@ -928,22 +946,22 @@ export default function App() {
     }
     if (employeeAuthView === 'reset_password' && resetData) {
       return (
-        <ResetPassword 
+        <ResetPassword
           resetData={resetData}
           onNavigateToLogin={() => setEmployeeAuthView('login')}
         />
       );
     }
     return (
-      <EmployeeLogin 
+      <EmployeeLogin
         onLoginSuccess={(emp) => {
           setEmployeeUser(emp);
           setEmployeeAuthView('login');
-        }} 
+        }}
         onNavigateToAdmin={() => {
           setIsEmployeePortal(false);
           setEmployeeAuthView('login');
-        }} 
+        }}
         onNavigateToRegister={() => setEmployeeAuthView('register')}
         onNavigateToForgotPassword={() => setEmployeeAuthView('forgot_password')}
       />
@@ -957,7 +975,7 @@ export default function App() {
   if (!adminUser) {
     if (adminAuthView === 'forgot_password') {
       return (
-        <AdminForgotPassword 
+        <AdminForgotPassword
           onNavigateToLogin={() => setAdminAuthView('login')}
           onNavigateToOTP={(data) => {
             setOtpData(data);
@@ -968,7 +986,7 @@ export default function App() {
     }
     if (adminAuthView === 'otp' && otpData) {
       return (
-        <AdminOTPVerification 
+        <AdminOTPVerification
           otpData={otpData}
           onNavigateToLogin={() => setAdminAuthView('login')}
           onNavigateToResetPassword={(data) => {
@@ -980,7 +998,7 @@ export default function App() {
     }
     if (adminAuthView === 'reset_password' && resetData) {
       return (
-        <ResetPassword 
+        <ResetPassword
           resetData={resetData}
           onNavigateToLogin={() => setAdminAuthView('login')}
         />
@@ -992,87 +1010,87 @@ export default function App() {
         <div className="glass-card auth-card">
           <form onSubmit={isRegisterMode ? handleRegister : handleLogin}>
             <div style={{ textAlign: 'center' }}>
-            <div className="brand-logo" style={{ margin: '0 auto 16px' }}>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              <div className="brand-logo" style={{ margin: '0 auto 16px' }}>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
+              </div>
+              <h2 className="brand-name" style={{ fontSize: '1.5rem', display: 'block' }}>
+                {isRegisterMode ? 'Admin Registration' : 'Smart Attendance'}
+              </h2>
+              {!isRegisterMode && (
+                <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginTop: '4px' }}>
+                  Administrative Portal Login
+                </p>
+              )}
             </div>
-            <h2 className="brand-name" style={{ fontSize: '1.5rem', display: 'block' }}>
-              {isRegisterMode ? 'Admin Registration' : 'Smart Attendance'}
-            </h2>
-            {!isRegisterMode && (
-              <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginTop: '4px' }}>
-                Administrative Portal Login
-              </p>
-            )}
-          </div>
-          
-          {loginError && <div className="badge error" style={{ width: '100%', textAlign: 'center', padding: '8px' }}>{loginError}</div>}
-          
-          <div className="form-group">
-            <label className="form-label">{isRegisterMode ? 'Email ID / Username' : 'Username'}</label>
-            <input 
-              type="text" 
-              name="username"
-              className="form-input" 
-              placeholder={isRegisterMode ? "e.g. admin@company.com" : "Enter admin username"}
-              required
-            />
-          </div>
-          <div className="form-group">
-            <label className="form-label">Password</label>
-            <input 
-              type="password" 
-              name="password"
-              className="form-input" 
-              placeholder="Enter password"
-              required
-            />
-          </div>
 
-          {!isRegisterMode && (
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '5px', marginBottom: '10px' }}>
+            {loginError && <div className="badge error" style={{ width: '100%', textAlign: 'center', padding: '8px' }}>{loginError}</div>}
+
+            <div className="form-group">
+              <label className="form-label">{isRegisterMode ? 'Email ID / Username' : 'Username'}</label>
+              <input
+                type="text"
+                name="username"
+                className="form-input"
+                placeholder={isRegisterMode ? "e.g. admin@company.com" : "Enter admin username"}
+                required
+              />
+            </div>
+            <div className="form-group">
+              <label className="form-label">Password</label>
+              <input
+                type="password"
+                name="password"
+                className="form-input"
+                placeholder="Enter password"
+                required
+              />
+            </div>
+
+            {!isRegisterMode && (
+              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '5px', marginBottom: '10px' }}>
+                <button
+                  type="button"
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: 'var(--primary)',
+                    cursor: 'pointer',
+                    fontSize: '0.85rem',
+                    fontWeight: 500,
+                    textDecoration: 'underline',
+                    padding: 0
+                  }}
+                  onClick={() => setAdminAuthView('forgot_password')}
+                >
+                  Forgot Password?
+                </button>
+              </div>
+            )}
+
+            <button type="submit" className="btn btn-primary" style={{ width: '100%', marginTop: '8px' }}>
+              {isRegisterMode ? 'Register Account' : 'Login'}
+            </button>
+
+            <div style={{ textAlign: 'center', marginTop: '4px' }}>
               <button
                 type="button"
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: 'var(--primary)',
-                  cursor: 'pointer',
-                  fontSize: '0.85rem',
-                  fontWeight: 500,
-                  textDecoration: 'underline',
-                  padding: 0
+                className="btn btn-secondary"
+                style={{ padding: '6px 12px', fontSize: '0.8rem', border: 'none', background: 'transparent', color: 'var(--primary)', fontWeight: 600, textDecoration: 'underline' }}
+                onClick={() => {
+                  setIsRegisterMode(!isRegisterMode);
+                  setLoginError('');
                 }}
-                onClick={() => setAdminAuthView('forgot_password')}
               >
-                Forgot Password?
+                {isRegisterMode ? 'Already have an account? Login here' : 'Need to register? Create an admin account'}
               </button>
             </div>
-          )}
-          
-          <button type="submit" className="btn btn-primary" style={{ width: '100%', marginTop: '8px' }}>
-            {isRegisterMode ? 'Register Account' : 'Login'}
-          </button>
 
-          <div style={{ textAlign: 'center', marginTop: '4px' }}>
-            <button 
-              type="button" 
-              className="btn btn-secondary" 
-              style={{ padding: '6px 12px', fontSize: '0.8rem', border: 'none', background: 'transparent', color: 'var(--primary)', fontWeight: 600, textDecoration: 'underline' }}
-              onClick={() => {
-                setIsRegisterMode(!isRegisterMode);
-                setLoginError('');
-              }}
-            >
-              {isRegisterMode ? 'Already have an account? Login here' : 'Need to register? Create an admin account'}
-            </button>
-          </div>
-          
 
-          <div style={{ marginTop: '20px', textAlign: 'center' }}>
-            <button type="button" className="btn btn-secondary" onClick={() => setIsEmployeePortal(true)} style={{ width: '100%' }}>
-              Employee Portal Login
-            </button>
-          </div>
+            <div style={{ marginTop: '20px', textAlign: 'center' }}>
+              <button type="button" className="btn btn-secondary" onClick={() => setIsEmployeePortal(true)} style={{ width: '100%' }}>
+                Employee Portal Login
+              </button>
+            </div>
           </form>
         </div>
       </div>
@@ -1086,80 +1104,93 @@ export default function App() {
       <aside className="sidebar">
         <div className="brand-section">
           <div className="brand-logo">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
           </div>
           <h1 className="brand-name">Smart Attend</h1>
         </div>
-        
+
         <ul className="menu-list">
           <li>
             <div className={`menu-item ${currentTab === 'dashboard' ? 'active' : ''}`} onClick={() => setCurrentTab('dashboard')}>
-              <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+              <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1" /><rect x="14" y="3" width="7" height="5" rx="1" /><rect x="14" y="12" width="7" height="9" rx="1" /><rect x="3" y="16" width="7" height="5" rx="1" /></svg>
               <span>Dashboard</span>
             </div>
           </li>
           <li>
             <div className={`menu-item ${currentTab === 'take_attendance' ? 'active' : ''}`} onClick={() => setCurrentTab('take_attendance')}>
-              <svg viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              <svg viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" /><circle cx="12" cy="13" r="4" /></svg>
               <span>Take Attendance</span>
             </div>
           </li>
           <li>
             <div className={`menu-item ${currentTab === 'register_user' ? 'active' : ''}`} onClick={() => setCurrentTab('register_user')}>
-              <svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
+              <svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="8.5" cy="7" r="4" /><line x1="20" y1="8" x2="20" y2="14" /><line x1="23" y1="11" x2="17" y2="11" /></svg>
               <span>Register User</span>
             </div>
           </li>
           <li>
             <div className={`menu-item ${currentTab === 'records' ? 'active' : ''}`} onClick={() => setCurrentTab('records')}>
-              <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
+              <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /><polyline points="10 9 9 9 8 9" /></svg>
               <span>Attendance Records</span>
             </div>
           </li>
           <li>
             <div className={`menu-item ${currentTab === 'reports' ? 'active' : ''}`} onClick={() => setCurrentTab('reports')}>
-              <svg viewBox="0 0 24 24"><path d="M21.2 15c.1-.7.1-1.4.1-2.1H12v9.3c.7 0 1.4-.1 2.1-.2l1-1.7a8.2 8.2 0 0 0 5-5.3z"/><path d="M12 2v10h10A10 10 0 1 0 12 2z"/></svg>
+              <svg viewBox="0 0 24 24"><path d="M21.2 15c.1-.7.1-1.4.1-2.1H12v9.3c.7 0 1.4-.1 2.1-.2l1-1.7a8.2 8.2 0 0 0 5-5.3z" /><path d="M12 2v10h10A10 10 0 1 0 12 2z" /></svg>
               <span>Reports</span>
             </div>
           </li>
           <li>
             <div className={`menu-item ${currentTab === 'analytics' ? 'active' : ''}`} onClick={() => setCurrentTab('analytics')}>
-              <svg viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+              <svg viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10" /><line x1="12" y1="20" x2="12" y2="4" /><line x1="6" y1="20" x2="6" y2="14" /></svg>
               <span>Analytics</span>
             </div>
           </li>
           <li>
             <div className={`menu-item ${currentTab === 'leave_management' ? 'active' : ''}`} onClick={() => setCurrentTab('leave_management')}>
-              <svg viewBox="0 0 24 24"><path d="M19 4h-3V2h-2v2h-4V2H8v2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V10h14v10zm0-12H5V6h14v2zm-7 5h5v5h-5z"/></svg>
+              <svg viewBox="0 0 24 24"><path d="M19 4h-3V2h-2v2h-4V2H8v2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V10h14v10zm0-12H5V6h14v2zm-7 5h5v5h-5z" /></svg>
               <span>Leave Management</span>
             </div>
           </li>
           <li>
             <div className={`menu-item ${currentTab === 'office_movement' ? 'active' : ''}`} onClick={() => setCurrentTab('office_movement')}>
-              <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
+              <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /><polyline points="10 9 9 9 8 9" /></svg>
               <span>Office Movement</span>
             </div>
           </li>
           <li>
             <div className={`menu-item ${currentTab === 'settings' ? 'active' : ''}`} onClick={() => setCurrentTab('settings')}>
-              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
               <span>Settings</span>
             </div>
           </li>
-          
+          <li>
+            <div className={`menu-item ${currentTab === 'notices' ? 'active' : ''}`} onClick={() => setCurrentTab('notices')}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 5L6 9H2v6h4l5 4V5z" /><path d="M15.54 8.46a5 5 0 0 1 0 7.07" /><path d="M19.07 4.93a10 10 0 0 1 0 14.14" /></svg>
+              <span>Broadcast Notice</span>
+            </div>
+          </li>
+          <li>
+            <div className={`menu-item ${currentTab === 'sync' ? 'active' : ''}`} onClick={() => setCurrentTab('sync')}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" /></svg>
+              <span>Cloud Sync</span>
+            </div>
+          </li>
+
+
           <li className="sidebar-theme-selector" style={{ marginTop: 'auto', padding: '16px 8px 12px 8px', borderTop: '1px solid var(--border)' }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
                 <span>🎨</span> Theme Selector
               </div>
-              <select 
-                value={theme} 
-                onChange={(e) => setTheme(e.target.value)} 
-                className="form-input" 
-                style={{ 
-                  width: '100%', 
-                  padding: '8px 12px', 
-                  fontSize: '0.85rem', 
+              <select
+                value={theme}
+                onChange={(e) => setTheme(e.target.value)}
+                className="form-input"
+                style={{
+                  width: '100%',
+                  padding: '8px 12px',
+                  fontSize: '0.85rem',
                   borderRadius: '8px',
                   background: 'var(--card-bg)',
                   color: 'var(--text-primary)',
@@ -1177,19 +1208,19 @@ export default function App() {
               </select>
             </div>
           </li>
-          
+
           <li className="logout-btn" style={{ marginTop: 0, borderTop: 'none', paddingTop: 0 }}>
             <div className="menu-item" onClick={handleLogout}>
-              <svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+              <svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><polyline points="16 17 21 12 16 7" /><line x1="21" y1="12" x2="9" y2="12" /></svg>
               <span>Logout</span>
             </div>
           </li>
         </ul>
       </aside>
-      
+
       {/* Main content body */}
       <main className="main-content">
-        
+
         {/* ----------------- 1. DASHBOARD TAB ----------------- */}
         {currentTab === 'dashboard' && (
           <div>
@@ -1197,14 +1228,14 @@ export default function App() {
               <h2 className="page-title">Dashboard Overview</h2>
               <p className="page-subtitle">Welcome back, admin. Here are today's smart attendance stats.</p>
             </header>
-            
+
             <section className="stats-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
               <div className="glass-card stat-card">
                 <div className="stat-info">
                   <h3>Entry Time</h3>
                   <p style={{ fontSize: '1.25rem' }}>
-                    {stats.entry_time 
-                      ? `${parseTimeTo12h(stats.entry_time).h}:${parseTimeTo12h(stats.entry_time).m} ${parseTimeTo12h(stats.entry_time).ampm}` 
+                    {stats.entry_time
+                      ? `${parseTimeTo12h(stats.entry_time).h}:${parseTimeTo12h(stats.entry_time).m} ${parseTimeTo12h(stats.entry_time).ampm}`
                       : '09:00 AM'}
                   </p>
                 </div>
@@ -1216,8 +1247,8 @@ export default function App() {
                 <div className="stat-info">
                   <h3>Exit Time</h3>
                   <p style={{ fontSize: '1.25rem' }}>
-                    {stats.exit_time 
-                      ? `${parseTimeTo12h(stats.exit_time).h}:${parseTimeTo12h(stats.exit_time).m} ${parseTimeTo12h(stats.exit_time).ampm}` 
+                    {stats.exit_time
+                      ? `${parseTimeTo12h(stats.exit_time).h}:${parseTimeTo12h(stats.exit_time).m} ${parseTimeTo12h(stats.exit_time).ampm}`
                       : '05:00 PM'}
                   </p>
                 </div>
@@ -1231,7 +1262,7 @@ export default function App() {
                   <p>{stats.total_employees}</p>
                 </div>
                 <div className="stat-icon secondary" style={{ background: 'rgba(16, 185, 129, 0.2)', color: 'var(--secondary)' }}>
-                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg>
                 </div>
               </div>
               <div className="glass-card stat-card">
@@ -1240,7 +1271,7 @@ export default function App() {
                   <p>{stats.marked_today}</p>
                 </div>
                 <div className="stat-icon success">
-                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" /></svg>
                 </div>
               </div>
               <div className="glass-card stat-card">
@@ -1249,11 +1280,11 @@ export default function App() {
                   <p>{stats.absent_today}</p>
                 </div>
                 <div className="stat-icon accent">
-                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10" /><line x1="15" y1="9" x2="9" y2="15" /><line x1="9" y1="9" x2="15" y2="15" /></svg>
                 </div>
               </div>
             </section>
-            
+
             <section className="glass-card">
               <h3 style={{ fontSize: '1.2rem', fontWeight: 600, marginBottom: '20px' }}>Recent Attendance Activity</h3>
               <div className="table-container">
@@ -1295,7 +1326,7 @@ export default function App() {
               <h2 className="page-title">Liveness Attendance Capture</h2>
               <p className="page-subtitle">Align employee face, verify eye blinks, and show five fingers.</p>
             </header>
-            
+
             <div className={`attendance-layout ${isCameraZoomed ? 'camera-zoomed' : ''}`}>
               <div className="camera-container">
                 {attendanceState.multiple_faces && (
@@ -1399,35 +1430,35 @@ export default function App() {
                   >
                     {isCameraZoomed ? (
                       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7"/>
+                        <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7" />
                       </svg>
                     ) : (
                       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>
+                        <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
                       </svg>
                     )}
                   </button>
-                  <video 
-                    ref={videoRef} 
+                  <video
+                    ref={videoRef}
                     className="camera-video"
-                    autoPlay 
-                    playsInline 
+                    autoPlay
+                    playsInline
                     muted
                   />
-                  <canvas 
-                    ref={canvasRef} 
-                    width="640" 
-                    height="480" 
+                  <canvas
+                    ref={canvasRef}
+                    width="640"
+                    height="480"
                     style={{ display: 'none' }}
                   />
-                   <canvas 
-                    ref={landmarkCanvasRef} 
-                    width="640" 
-                    height="480" 
+                  <canvas
+                    ref={landmarkCanvasRef}
+                    width="640"
+                    height="480"
                     className="camera-canvas"
                   />
                   <div className="camera-overlay-scanning" />
-                  
+
                   {/* Floating Overlay Badge when no face is detected */}
                   {!showVerificationCard && (
                     <div style={{
@@ -1454,7 +1485,7 @@ export default function App() {
                       Waiting for person...
                     </div>
                   )}
-                  
+
                   {/* Attendance Success Banner */}
                   {showSuccessOverlay && (
                     <div style={{
@@ -1482,13 +1513,13 @@ export default function App() {
                         marginBottom: '16px',
                         boxShadow: '0 8px 24px rgba(0,0,0,0.2)'
                       }}>
-                        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="4"><polyline points="20 6 9 17 4 12"/></svg>
+                        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="4"><polyline points="20 6 9 17 4 12" /></svg>
                       </div>
                       <h2 style={{ fontSize: '1.8rem', fontWeight: 800, color: 'white', marginBottom: '8px' }}>Attendance Recorded!</h2>
                       <p style={{ fontSize: '1.25rem', color: '#ecfdf5', fontWeight: 500 }}>Welcome, {successEmpName}</p>
                     </div>
                   )}
-                  
+
                   {/* Multiple Faces Detected Blocker Overlay */}
                   {attendanceState.multiple_faces && (
                     <div style={{
@@ -1518,10 +1549,10 @@ export default function App() {
                         boxShadow: '0 8px 24px rgba(0,0,0,0.2)'
                       }}>
                         <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
-                          <circle cx="9" cy="7" r="4"/>
-                          <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
-                          <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+                          <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                          <circle cx="9" cy="7" r="4" />
+                          <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+                          <path d="M16 3.13a4 4 0 0 1 0 7.75" />
                         </svg>
                       </div>
                       <h2 style={{ fontSize: '1.85rem', fontWeight: 800, color: 'white', marginBottom: '8px' }}>Multiple Faces Detected</h2>
@@ -1529,18 +1560,18 @@ export default function App() {
                     </div>
                   )}
                 </div>
-                
+
                 {attendanceError && (
                   <div className="badge error" style={{ width: '100%', padding: '12px', borderRadius: '10px' }}>
                     {attendanceError}
                   </div>
                 )}
               </div>
-              
+
               {showVerificationCard ? (
                 <div className="verification-card glass-card">
                   <h3 style={{ fontSize: '1.2rem', fontWeight: 600 }}>Verification Process</h3>
-                  
+
                   <div className="verification-status-panel">
                     <div className="status-row">
                       <span className="status-label">Employee ID</span>
@@ -1559,10 +1590,10 @@ export default function App() {
                     <div className="status-row">
                       <span className="status-label">Eye Status</span>
                       <span className="badge warning" style={{
-                        backgroundColor: attendanceState.eye_status === 'Blink Detected' ? 'rgba(16, 185, 129, 0.2)' : 
-                                        attendanceState.eye_status === 'Eyes Closed' ? 'rgba(244, 63, 94, 0.2)' : 'rgba(99, 102, 241, 0.2)',
-                        color: attendanceState.eye_status === 'Blink Detected' ? 'var(--secondary)' : 
-                               attendanceState.eye_status === 'Eyes Closed' ? 'var(--accent)' : 'var(--secondary)',
+                        backgroundColor: attendanceState.eye_status === 'Blink Detected' ? 'rgba(16, 185, 129, 0.2)' :
+                          attendanceState.eye_status === 'Eyes Closed' ? 'rgba(244, 63, 94, 0.2)' : 'rgba(99, 102, 241, 0.2)',
+                        color: attendanceState.eye_status === 'Blink Detected' ? 'var(--secondary)' :
+                          attendanceState.eye_status === 'Eyes Closed' ? 'var(--accent)' : 'var(--secondary)',
                         borderColor: 'transparent'
                       }}>{attendanceState.eye_status}</span>
                     </div>
@@ -1601,7 +1632,7 @@ export default function App() {
                       <div style={{ gridColumn: 'span 2' }}>Blink Count: <span style={{ fontWeight: 600, color: attendanceState.blink_verified ? 'var(--secondary)' : 'var(--text-primary)' }}>{attendanceState.blink_count}</span></div>
                     </div>
                   </div>
-                  
+
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <h4 style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px', margin: 0 }}>Checklist</h4>
@@ -1611,21 +1642,21 @@ export default function App() {
                         </span>
                       )}
                     </div>
-                    
+
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', background: 'var(--bg)', borderRadius: '10px', border: '1px solid var(--glass-border)' }}>
                       <span>1. Face Verified (&ge; 80%)</span>
                       <span className={`badge ${attendanceState.face_matched && attendanceState.face_confidence >= 80 ? 'success' : 'error'}`} style={{ fontWeight: 800 }}>
                         {attendanceState.face_matched && attendanceState.face_confidence >= 80 ? '✔' : '❌'}
                       </span>
                     </div>
-                    
+
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', background: 'var(--bg)', borderRadius: '10px', border: '1px solid var(--glass-border)' }}>
                       <span>2. Eye Blink Verified</span>
                       <span className={`badge ${attendanceState.blink_verified ? 'success' : 'error'}`} style={{ fontWeight: 800 }}>
                         {attendanceState.blink_verified ? '✔' : '❌'}
                       </span>
                     </div>
-                    
+
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', background: 'var(--bg)', borderRadius: '10px', border: '1px solid var(--glass-border)' }}>
                       <span>3. Five Finger Verification</span>
                       <span className={`badge ${attendanceState.fingers_verified ? 'success' : 'error'}`} style={{ fontWeight: 800 }}>
@@ -1633,22 +1664,22 @@ export default function App() {
                       </span>
                     </div>
                   </div>
-                  
+
                   <div style={{ marginTop: 'auto', borderTop: '1px solid var(--glass-border)', paddingTop: '20px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <span style={{ fontSize: '0.95rem', fontWeight: 600 }}>Attendance Trigger:</span>
                       <span className="badge" style={{
-                        background: attendanceState.already_marked ? 'rgba(245, 158, 11, 0.15)' : 
-                                    (attendanceState.face_matched && attendanceState.face_confidence >= 80 && attendanceState.blink_verified && attendanceState.fingers_verified && !attendanceState.multiple_faces) ? 'rgba(16, 185, 129, 0.15)' : 'var(--bg)',
-                        color: attendanceState.already_marked ? 'var(--warning)' : 
-                               (attendanceState.face_matched && attendanceState.face_confidence >= 80 && attendanceState.blink_verified && attendanceState.fingers_verified && !attendanceState.multiple_faces) ? 'var(--secondary)' : 'var(--text-secondary)',
+                        background: attendanceState.already_marked ? 'rgba(245, 158, 11, 0.15)' :
+                          (attendanceState.face_matched && attendanceState.face_confidence >= 80 && attendanceState.blink_verified && attendanceState.fingers_verified && !attendanceState.multiple_faces) ? 'rgba(16, 185, 129, 0.15)' : 'var(--bg)',
+                        color: attendanceState.already_marked ? 'var(--warning)' :
+                          (attendanceState.face_matched && attendanceState.face_confidence >= 80 && attendanceState.blink_verified && attendanceState.fingers_verified && !attendanceState.multiple_faces) ? 'var(--secondary)' : 'var(--text-secondary)',
                         border: !(attendanceState.face_matched && attendanceState.face_confidence >= 80 && attendanceState.blink_verified && attendanceState.fingers_verified && !attendanceState.multiple_faces) && !attendanceState.already_marked ? '1px solid var(--border)' : 'none'
                       }}>
-                        {attendanceState.already_marked ? 'Already Marked' : 
-                         (attendanceState.face_matched && attendanceState.face_confidence >= 80 && attendanceState.blink_verified && attendanceState.fingers_verified && !attendanceState.multiple_faces) ? 'Activated' : 'Waiting'}
+                        {attendanceState.already_marked ? 'Already Marked' :
+                          (attendanceState.face_matched && attendanceState.face_confidence >= 80 && attendanceState.blink_verified && attendanceState.fingers_verified && !attendanceState.multiple_faces) ? 'Activated' : 'Waiting'}
                       </span>
                     </div>
-                    
+
                     {/* Strict Conditions Blocking Banner */}
                     {!attendanceState.already_marked && !(attendanceState.face_matched && attendanceState.face_confidence >= 80 && attendanceState.blink_verified && attendanceState.fingers_verified && !attendanceState.multiple_faces) && (
                       <div style={{
@@ -1706,87 +1737,87 @@ export default function App() {
               <h2 className="page-title">Register Employee</h2>
               <p className="page-subtitle">Add new members to the employee dataset and rebuild face models.</p>
             </header>
-            
+
             <div className="attendance-layout">
               <div className="glass-card" style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
                 <form onSubmit={handleRegisterSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
                   <h3 style={{ fontSize: '1.2rem', fontWeight: 600 }}>Employee Details</h3>
-                  
+
                   {regMsg.text && (
                     <div className={`badge ${regMsg.type === 'success' ? 'success' : 'error'}`} style={{ padding: '10px', width: '100%', textAlign: 'center' }}>
                       {regMsg.text}
                     </div>
                   )}
-                  
+
                   <div className="form-grid">
                     <div className="form-group">
                       <label className="form-label">Full Name</label>
-                      <input 
-                        type="text" 
+                      <input
+                        type="text"
                         name="regName"
-                        className="form-input" 
+                        className="form-input"
                         placeholder="e.g. John Doe"
-                        defaultValue={regName} 
-                        onChange={e => setRegName(e.target.value)} 
-                        required 
+                        defaultValue={regName}
+                        onChange={e => setRegName(e.target.value)}
+                        required
                       />
                     </div>
                     <div className="form-group">
                       <label className="form-label">Employee ID</label>
-                      <input 
-                        type="text" 
+                      <input
+                        type="text"
                         name="regId"
-                        className="form-input" 
+                        className="form-input"
                         placeholder="e.g. EMP123"
-                        defaultValue={regId} 
-                        onChange={e => setRegId(e.target.value)} 
-                        required 
+                        defaultValue={regId}
+                        onChange={e => setRegId(e.target.value)}
+                        required
                       />
                     </div>
                     <div className="form-group">
                       <label className="form-label">Department</label>
-                      <input 
-                        type="text" 
+                      <input
+                        type="text"
                         name="regDept"
-                        className="form-input" 
+                        className="form-input"
                         placeholder="e.g. Engineering"
-                        defaultValue={regDept} 
-                        onChange={e => setRegDept(e.target.value)} 
+                        defaultValue={regDept}
+                        onChange={e => setRegDept(e.target.value)}
                       />
                     </div>
                     <div className="form-group">
                       <label className="form-label">Email</label>
-                      <input 
-                        type="email" 
+                      <input
+                        type="email"
                         name="regEmail"
-                        className="form-input" 
+                        className="form-input"
                         placeholder="e.g. john@company.com"
-                        defaultValue={regEmail} 
-                        onChange={e => setRegEmail(e.target.value)} 
+                        defaultValue={regEmail}
+                        onChange={e => setRegEmail(e.target.value)}
                       />
                     </div>
                     <div className="form-group full-width">
                       <label className="form-label">Phone Number</label>
-                      <input 
-                        type="tel" 
+                      <input
+                        type="tel"
                         name="regPhone"
-                        className="form-input" 
+                        className="form-input"
                         placeholder="e.g. +1 555-0199"
-                        defaultValue={regPhone} 
-                        onChange={e => setRegPhone(e.target.value)} 
+                        defaultValue={regPhone}
+                        onChange={e => setRegPhone(e.target.value)}
                       />
                     </div>
                   </div>
-                  
+
                   <button type="submit" className="btn btn-primary" style={{ alignSelf: 'flex-start' }}>
                     Register Employee
                   </button>
                 </form>
               </div>
-              
+
               <div className="glass-card" style={{ display: 'flex', flexDirection: 'column', gap: '20px', alignItems: 'center' }}>
                 <h3 style={{ fontSize: '1.2rem', fontWeight: 600, width: '100%', textAlign: 'left' }}>Profile Photograph</h3>
-                
+
                 <div style={{
                   width: '100%',
                   aspectRatio: '4/3',
@@ -1805,13 +1836,13 @@ export default function App() {
                     <img src={regPhoto} alt="Profile preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                   ) : (
                     <div style={{ color: 'var(--text-secondary)', textAlign: 'center', padding: '16px' }}>
-                      <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ margin: '0 auto 12px' }}><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                      <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ margin: '0 auto 12px' }}><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" /><circle cx="12" cy="13" r="4" /></svg>
                       No photo captured yet.
                     </div>
                   )}
                   <canvas ref={regCanvasRef} width="320" height="240" style={{ display: 'none' }} />
                 </div>
-                
+
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', width: '100%' }}>
                   <div style={{ display: 'flex', gap: '12px', width: '100%' }}>
                     {showRegWebcam ? (
@@ -1826,17 +1857,17 @@ export default function App() {
                         <button type="button" className="btn btn-secondary" onClick={() => fileInputRef.current?.click()} style={{ flexGrow: 1 }}>
                           Upload Image
                         </button>
-                        <input 
-                          type="file" 
-                          ref={fileInputRef} 
-                          accept="image/*" 
-                          style={{ display: 'none' }} 
-                          onChange={handleImageUpload} 
+                        <input
+                          type="file"
+                          ref={fileInputRef}
+                          accept="image/*"
+                          style={{ display: 'none' }}
+                          onChange={handleImageUpload}
                         />
                       </>
                     )}
                   </div>
-                  
+
                   {regPhoto && (
                     <button type="button" className="btn btn-secondary" onClick={() => setRegPhoto(null)} style={{ width: '100%' }}>
                       Clear Photo
@@ -1880,9 +1911,9 @@ export default function App() {
                           <td>{emp.Phone_no || '-'}</td>
                           <td>
                             <div style={{ display: 'flex', gap: '8px' }}>
-                              <button 
+                              <button
                                 type="button"
-                                className="btn btn-secondary" 
+                                className="btn btn-secondary"
                                 style={{ padding: '4px 8px', fontSize: '0.8rem' }}
                                 onClick={() => {
                                   setEditingEmployee({ ...emp, originalId: emp.Employee_ID });
@@ -1891,9 +1922,9 @@ export default function App() {
                               >
                                 ✏️ Edit
                               </button>
-                              <button 
+                              <button
                                 type="button"
-                                className="btn btn-secondary" 
+                                className="btn btn-secondary"
                                 style={{ padding: '4px 8px', fontSize: '0.8rem', color: '#ef4444', borderColor: 'rgba(239, 68, 68, 0.2)', backgroundColor: 'rgba(239, 68, 68, 0.05)' }}
                                 onClick={() => handleDeleteUser(emp.Employee_ID, emp.Name)}
                               >
@@ -1918,37 +1949,37 @@ export default function App() {
               <h2 className="page-title">Attendance Records & Users</h2>
               <p className="page-subtitle">Search registered employees and view historically logged attendance sheets.</p>
             </header>
-            
+
             <section className="glass-card" style={{ marginBottom: '24px' }}>
               <div className="search-bar-row">
                 <div className="search-input-wrapper">
-                  <input 
-                    type="text" 
-                    className="form-input" 
-                    placeholder="Search by Employee Name..." 
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="Search by Employee Name..."
                     value={searchName}
                     onChange={e => setSearchName(e.target.value)}
                   />
                 </div>
                 <div className="search-input-wrapper">
-                  <input 
-                    type="text" 
-                    className="form-input" 
-                    placeholder="Search by ID..." 
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="Search by ID..."
                     value={searchId}
                     onChange={e => setSearchId(e.target.value)}
                   />
                 </div>
                 <div className="search-input-wrapper">
-                  <input 
-                    type="date" 
-                    className="form-input" 
+                  <input
+                    type="date"
+                    className="form-input"
                     value={searchDate}
                     onChange={e => setSearchDate(e.target.value)}
                   />
                 </div>
               </div>
-              
+
               <div className="table-container">
                 {records.length === 0 ? (
                   <p style={{ textAlign: 'center', padding: '24px', color: 'var(--text-secondary)' }}>No records found matching filters.</p>
@@ -1973,8 +2004,8 @@ export default function App() {
                           <td>{r.Time}</td>
                           <td><span className="badge success">{r.Status}</span></td>
                           <td>
-                            <button 
-                              className="btn btn-secondary" 
+                            <button
+                              className="btn btn-secondary"
                               style={{ padding: '6px 12px', fontSize: '0.8rem' }}
                               onClick={() => handleDeleteUser(r.Employee_ID, r.Name)}
                             >
@@ -1998,29 +2029,29 @@ export default function App() {
               <h2 className="page-title">Generate Reports</h2>
               <p className="page-subtitle">Download attendance database sheets filtered by date and departments.</p>
             </header>
-            
+
             <section className="glass-card" style={{ maxWidth: '600px' }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
                 <div className="form-group">
                   <label className="form-label">Filter Date</label>
-                  <input 
-                    type="date" 
-                    className="form-input" 
-                    value={reportDate} 
-                    onChange={e => setReportDate(e.target.value)} 
+                  <input
+                    type="date"
+                    className="form-input"
+                    value={reportDate}
+                    onChange={e => setReportDate(e.target.value)}
                   />
                 </div>
                 <div className="form-group">
                   <label className="form-label">Department</label>
-                  <input 
-                    type="text" 
-                    className="form-input" 
+                  <input
+                    type="text"
+                    className="form-input"
                     placeholder="e.g. Engineering (Leave empty for all)"
-                    value={reportDept} 
-                    onChange={e => setReportDept(e.target.value)} 
+                    value={reportDept}
+                    onChange={e => setReportDept(e.target.value)}
                   />
                 </div>
-                
+
                 <h4 style={{ fontSize: '1rem', fontWeight: 600, marginTop: '12px' }}>Download Formats</h4>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '16px' }}>
                   <button type="button" className="btn btn-secondary" onClick={() => downloadReport('csv')}>
@@ -2045,7 +2076,7 @@ export default function App() {
               <h2 className="page-title">Data Analytics & Charts</h2>
               <p className="page-subtitle">Real-time charts depicting presence ratios, department distributions, and trends.</p>
             </header>
-            
+
             <div className="stats-grid">
               {/* Present vs Absent Custom Donut Ring SVG */}
               <div className="glass-card" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
@@ -2053,13 +2084,13 @@ export default function App() {
                 <div style={{ position: 'relative', width: '180px', height: '180px' }}>
                   <svg width="180" height="180" viewBox="0 0 36 36" style={{ transform: 'rotate(-90deg)' }}>
                     <circle cx="18" cy="18" r="15.91" fill="none" stroke="rgba(255,255,255,0.05)" strokeWidth="3" />
-                    <circle 
-                      cx="18" 
-                      cy="18" 
-                      r="15.91" 
-                      fill="none" 
-                      stroke="var(--secondary)" 
-                      strokeWidth="3" 
+                    <circle
+                      cx="18"
+                      cy="18"
+                      r="15.91"
+                      fill="none"
+                      stroke="var(--secondary)"
+                      strokeWidth="3"
                       strokeDasharray={`${(stats.marked_today / (stats.total_employees || 1)) * 100} ${100 - ((stats.marked_today / (stats.total_employees || 1)) * 100)}`}
                       strokeDashoffset="0"
                     />
@@ -2109,7 +2140,7 @@ export default function App() {
                 </div>
               </div>
             </div>
-            
+
             {/* Department Attendance Distribution */}
             <section className="glass-card">
               <h3 style={{ fontSize: '1.1rem', fontWeight: 600, marginBottom: '20px' }}>Department-wise Present Count</h3>
@@ -2169,17 +2200,17 @@ export default function App() {
               <h2 className="page-title">Portal Settings</h2>
               <p className="page-subtitle">Configure administrative configurations, network endpoints, and backup settings.</p>
             </header>
-            
+
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(400px, 1fr))', gap: '24px', alignItems: 'start' }}>
-              
+
               <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
                 <section className="glass-card">
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-                    
+
                     {/* Attendance settings form */}
                     <form onSubmit={saveSysSettings}>
                       <h3 style={{ fontSize: '1.2rem', fontWeight: 600, marginBottom: '16px' }}>Attendance & Notifications</h3>
-                      
+
                       {sysSettingsMsg && sysSettingsMsg.text && (
                         <div className={`badge ${sysSettingsMsg.type === 'success' ? 'success' : 'error'}`} style={{ marginBottom: '16px', padding: '12px', alignItems: 'flex-start', textAlign: 'left', whiteSpace: 'pre-wrap', lineHeight: '1.5' }}>
                           {sysSettingsMsg.text}
@@ -2191,13 +2222,13 @@ export default function App() {
                           <label className="form-label">Daily Entry Time</label>
                           <div style={{ display: 'flex', gap: '8px' }}>
                             <select className="form-input" value={sysEntryHour} onChange={e => setSysEntryHour(e.target.value)}>
-                              {Array.from({length: 12}, (_, i) => (i + 1).toString().padStart(2, '0')).map(h => (
+                              {Array.from({ length: 12 }, (_, i) => (i + 1).toString().padStart(2, '0')).map(h => (
                                 <option key={h} value={h}>{h}</option>
                               ))}
                             </select>
                             <span style={{ fontSize: '1.2rem', fontWeight: 600, alignSelf: 'center' }}>:</span>
                             <select className="form-input" value={sysEntryMinute} onChange={e => setSysEntryMinute(e.target.value)}>
-                              {Array.from({length: 60}, (_, i) => i.toString().padStart(2, '0')).map(m => (
+                              {Array.from({ length: 60 }, (_, i) => i.toString().padStart(2, '0')).map(m => (
                                 <option key={m} value={m}>{m}</option>
                               ))}
                             </select>
@@ -2212,13 +2243,13 @@ export default function App() {
                           <label className="form-label">Daily Exit Time (Absent trigger)</label>
                           <div style={{ display: 'flex', gap: '8px' }}>
                             <select className="form-input" value={sysExitHour} onChange={e => setSysExitHour(e.target.value)}>
-                              {Array.from({length: 12}, (_, i) => (i + 1).toString().padStart(2, '0')).map(h => (
+                              {Array.from({ length: 12 }, (_, i) => (i + 1).toString().padStart(2, '0')).map(h => (
                                 <option key={h} value={h}>{h}</option>
                               ))}
                             </select>
                             <span style={{ fontSize: '1.2rem', fontWeight: 600, alignSelf: 'center' }}>:</span>
                             <select className="form-input" value={sysExitMinute} onChange={e => setSysExitMinute(e.target.value)}>
-                              {Array.from({length: 60}, (_, i) => i.toString().padStart(2, '0')).map(m => (
+                              {Array.from({ length: 60 }, (_, i) => i.toString().padStart(2, '0')).map(m => (
                                 <option key={m} value={m}>{m}</option>
                               ))}
                             </select>
@@ -2229,10 +2260,10 @@ export default function App() {
                           </div>
                         </div>
                       </div>
-                      
+
                       <div className="form-group" style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '20px' }}>
-                        <input 
-                          type="checkbox" 
+                        <input
+                          type="checkbox"
                           id="emailToggle"
                           checked={sysEmailsEnabled}
                           onChange={e => setSysEmailsEnabled(e.target.checked)}
@@ -2257,29 +2288,39 @@ export default function App() {
 
                     <div style={{ borderTop: '1px solid var(--glass-border)', paddingTop: '20px' }}>
                       <h3 style={{ fontSize: '1.2rem', fontWeight: 600, marginBottom: '16px' }}>Backend Server Config</h3>
-                      
-                      <div className="form-grid">
-                        <div className="form-group">
-                          <label className="form-label">Server Host</label>
-                          <input 
-                            type="text" 
-                            className="form-input" 
-                            value={settingsHost}
-                            onChange={e => setSettingsHost(e.target.value)}
-                          />
+
+                      <form onSubmit={saveServerConfig}>
+                        {serverSettingsMsg && serverSettingsMsg.text && (
+                          <div className={`badge ${serverSettingsMsg.type === 'success' ? 'success' : 'error'}`} style={{ marginBottom: '16px', padding: '12px', whiteSpace: 'pre-wrap' }}>
+                            {serverSettingsMsg.text}
+                          </div>
+                        )}
+                        <div className="form-grid" style={{ marginBottom: '16px' }}>
+                          <div className="form-group">
+                            <label className="form-label">Server Host</label>
+                            <input
+                              type="text"
+                              className="form-input"
+                              value={settingsHost}
+                              onChange={e => setSettingsHost(e.target.value)}
+                              required
+                            />
+                          </div>
+                          <div className="form-group">
+                            <label className="form-label">Server Port</label>
+                            <input
+                              type="text"
+                              className="form-input"
+                              value={settingsPort}
+                              onChange={e => setSettingsPort(e.target.value)}
+                              required
+                            />
+                          </div>
                         </div>
-                        <div className="form-group">
-                          <label className="form-label">Server Port</label>
-                          <input 
-                            type="text" 
-                            className="form-input" 
-                            value={settingsPort}
-                            onChange={e => setSettingsPort(e.target.value)}
-                          />
-                        </div>
-                      </div>
+                        <button type="submit" className="btn btn-primary" style={{ padding: '8px 16px', fontSize: '0.9rem' }}>Save Server Config</button>
+                      </form>
                     </div>
-                    
+
                     <div style={{ borderTop: '1px solid var(--glass-border)', paddingTop: '20px' }}>
                       <h3 style={{ fontSize: '1.2rem', fontWeight: 600, marginBottom: '16px' }}>Database Status</h3>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px', background: 'var(--bg)', borderRadius: '8px', border: '1px solid var(--glass-border)' }}>
@@ -2287,7 +2328,7 @@ export default function App() {
                         <span className="badge success">MySQL / SQLite Fallback Online</span>
                       </div>
                     </div>
-                    
+
                     <div style={{ borderTop: '1px solid var(--glass-border)', paddingTop: '20px' }}>
                       <h3 style={{ fontSize: '1.2rem', fontWeight: 600, marginBottom: '16px' }}>🎨 Theme Selector</h3>
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))', gap: '12px' }}>
@@ -2325,7 +2366,7 @@ export default function App() {
                         ))}
                       </div>
                     </div>
-                    
+
                   </div>
                 </section>
 
@@ -2335,13 +2376,13 @@ export default function App() {
                     <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginTop: '-12px' }}>
                       Update your active login email address or username and account password dynamically.
                     </p>
-                    
+
                     <div className="form-grid">
                       <div className="form-group">
                         <label className="form-label">Email ID / Username</label>
-                        <input 
-                          type="text" 
-                          className="form-input" 
+                        <input
+                          type="text"
+                          className="form-input"
                           value={adminProfileUser}
                           onChange={e => setAdminProfileUser(e.target.value)}
                           required
@@ -2349,16 +2390,16 @@ export default function App() {
                       </div>
                       <div className="form-group">
                         <label className="form-label">New Password (leave blank to keep current)</label>
-                        <input 
-                          type="password" 
-                          className="form-input" 
+                        <input
+                          type="password"
+                          className="form-input"
                           placeholder="Enter new password"
                           value={adminProfilePassword}
                           onChange={e => setAdminProfilePassword(e.target.value)}
                         />
                       </div>
                     </div>
-                    
+
                     <button type="submit" className="btn btn-primary" style={{ alignSelf: 'flex-start' }}>
                       Update Credentials
                     </button>
@@ -2406,12 +2447,34 @@ export default function App() {
                   </div>
                 </section>
               </div>
-              
+
             </div>
           </div>
         )}
+
+        {/* Notices & Announcements Tab */}
+        {currentTab === 'notices' && (
+          <div>
+            <header className="page-header">
+              <h2 className="page-title">Broadcast Announcements</h2>
+              <p className="page-subtitle">Publish critical updates and official notices to all employee portals.</p>
+            </header>
+            <AdminNotice />
+          </div>
+        )}
+
+        {/* Cloud Sync Tab */}
+        {currentTab === 'sync' && (
+          <div>
+            <header className="page-header">
+              <h2 className="page-title">Cloud Synchronization</h2>
+              <p className="page-subtitle">Configure database synchronization and execute cloud sync commands.</p>
+            </header>
+            <AdminSync token={localStorage.getItem('adminToken') || 'admin'} />
+          </div>
+        )}
       </main>
-      
+
       {/* Floating Centered Warning/Error Popup Modal */}
       {activePopup && (
         <div className="floating-popup-overlay">
@@ -2433,8 +2496,8 @@ export default function App() {
       {editingEmployee && (
         <div className="floating-popup-overlay" style={{ zIndex: 1000, overflowY: 'auto', padding: '20px' }}>
           <div className="glass-card" style={{ maxWidth: '600px', width: '100%', margin: 'auto', position: 'relative' }}>
-            <button 
-              type="button" 
+            <button
+              type="button"
               onClick={() => { setEditingEmployee(null); setEditPhoto(null); setShowEditWebcam(false); }}
               style={{ position: 'absolute', top: '16px', right: '16px', background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', fontSize: '1.2rem' }}
             >
@@ -2445,23 +2508,23 @@ export default function App() {
               <div className="form-grid" style={{ marginBottom: '20px' }}>
                 <div className="form-group">
                   <label className="form-label">Full Name</label>
-                  <input type="text" className="form-input" value={editingEmployee.Name} onChange={e => setEditingEmployee({...editingEmployee, Name: e.target.value})} required />
+                  <input type="text" className="form-input" value={editingEmployee.Name} onChange={e => setEditingEmployee({ ...editingEmployee, Name: e.target.value })} required />
                 </div>
                 <div className="form-group">
                   <label className="form-label">Employee ID</label>
-                  <input type="text" className="form-input" value={editingEmployee.Employee_ID} onChange={e => setEditingEmployee({...editingEmployee, Employee_ID: e.target.value})} required />
+                  <input type="text" className="form-input" value={editingEmployee.Employee_ID} onChange={e => setEditingEmployee({ ...editingEmployee, Employee_ID: e.target.value })} required />
                 </div>
                 <div className="form-group">
                   <label className="form-label">Department</label>
-                  <input type="text" className="form-input" value={editingEmployee.Department || ''} onChange={e => setEditingEmployee({...editingEmployee, Department: e.target.value})} />
+                  <input type="text" className="form-input" value={editingEmployee.Department || ''} onChange={e => setEditingEmployee({ ...editingEmployee, Department: e.target.value })} />
                 </div>
                 <div className="form-group">
                   <label className="form-label">Email</label>
-                  <input type="email" className="form-input" value={editingEmployee.Email || ''} onChange={e => setEditingEmployee({...editingEmployee, Email: e.target.value})} />
+                  <input type="email" className="form-input" value={editingEmployee.Email || ''} onChange={e => setEditingEmployee({ ...editingEmployee, Email: e.target.value })} />
                 </div>
                 <div className="form-group full-width">
                   <label className="form-label">Phone Number</label>
-                  <input type="tel" className="form-input" value={editingEmployee.Phone_no || ''} onChange={e => setEditingEmployee({...editingEmployee, Phone_no: e.target.value})} />
+                  <input type="tel" className="form-input" value={editingEmployee.Phone_no || ''} onChange={e => setEditingEmployee({ ...editingEmployee, Phone_no: e.target.value })} />
                 </div>
               </div>
 

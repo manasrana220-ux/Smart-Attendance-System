@@ -98,6 +98,7 @@ const EmployeeLeave = ({ employee }) => {
                 <th>To</th>
                 <th>Reason</th>
                 <th>Status</th>
+                <th>Admin Remarks</th>
               </tr>
             </thead>
             <tbody>
@@ -112,9 +113,12 @@ const EmployeeLeave = ({ employee }) => {
                       {lv.Status}
                     </span>
                   </td>
+                  <td style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', maxWidth: '150px' }}>
+                    {lv.Admin_Remarks || '-'}
+                  </td>
                 </tr>
               ))}
-              {leaves.length === 0 && <tr><td colSpan="5" style={{textAlign:'center'}}>No leaves applied yet</td></tr>}
+              {leaves.length === 0 && <tr><td colSpan="6" style={{textAlign:'center'}}>No leaves applied yet</td></tr>}
             </tbody>
           </table>
         </div>

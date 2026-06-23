@@ -3,8 +3,7 @@ import { API_URL } from '../../App';
 import EmployeeAttendance from './EmployeeAttendance';
 import EmployeeMovement from './EmployeeMovement';
 import EmployeeLeave from './EmployeeLeave';
-import EmployeeDevices from './EmployeeDevices';
-import SyncDashboard from './SyncDashboard';
+import EmployeeNotice from './EmployeeNotice';
 import NotificationBell from './NotificationBell';
 
 const EmployeeDashboard = ({ employee, onLogout }) => {
@@ -69,15 +68,11 @@ const EmployeeDashboard = ({ employee, onLogout }) => {
             </div>
           </li>
           <li>
-            <div className={`menu-item ${currentTab === 'devices' ? 'active' : ''}`} onClick={() => setCurrentTab('devices')}>
-              <span>🔒 Devices & Security</span>
+            <div className={`menu-item ${currentTab === 'notices' ? 'active' : ''}`} onClick={() => setCurrentTab('notices')}>
+              <span>📢 Notice Board</span>
             </div>
           </li>
-          <li>
-            <div className={`menu-item ${currentTab === 'sync' ? 'active' : ''}`} onClick={() => setCurrentTab('sync')}>
-              <span>☁️ Cloud Sync</span>
-            </div>
-          </li>
+
         </ul>
 
         <div className="user-profile" style={{ marginTop: 'auto', padding: '20px', borderTop: '1px solid rgba(255,255,255,0.1)' }}>
@@ -103,8 +98,8 @@ const EmployeeDashboard = ({ employee, onLogout }) => {
             {currentTab === 'attendance' && 'Monthly Attendance Report'}
             {currentTab === 'movement' && 'Office Movement Tracking'}
             {currentTab === 'leave' && 'Leave Management'}
-            {currentTab === 'devices' && 'Devices & Security'}
-            {currentTab === 'sync' && 'Cloud Synchronization Status'}
+            {currentTab === 'notices' && 'Notice Board'}
+
           </h2>
           <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '20px' }}>
             <NotificationBell token={localStorage.getItem('employeeToken')} />
@@ -188,8 +183,8 @@ const EmployeeDashboard = ({ employee, onLogout }) => {
         {currentTab === 'attendance' && <EmployeeAttendance employee={employee} />}
         {currentTab === 'movement' && <EmployeeMovement employee={employee} />}
         {currentTab === 'leave' && <EmployeeLeave employee={employee} />}
-        {currentTab === 'devices' && <EmployeeDevices token={localStorage.getItem('employeeToken')} />}
-        {currentTab === 'sync' && <SyncDashboard token={localStorage.getItem('employeeToken')} />}
+        {currentTab === 'notices' && <EmployeeNotice employee={employee} />}
+
 
       </main>
     </div>

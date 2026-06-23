@@ -5,6 +5,7 @@ const AdminMovementManagement = () => {
   const [requests, setRequests] = useState([]);
   const [activeMovements, setActiveMovements] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [remarks, setRemarks] = useState({});
 
   const fetchMovements = async () => {
     try {
@@ -30,11 +31,29 @@ const AdminMovementManagement = () => {
       const res = await fetch(`${API_URL}/api/admin/movements/update`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ request_id: requestId, status })
+        body: JSON.stringify({ request_id: requestId, status, remarks: remarks[requestId] || "" })
       });
       const data = await res.json();
       if (data.success) {
         setRequests(requests.map(r => r.Request_ID === requestId ? { ...r, Approval_Status: status } : r));
+      } else {
+        alert(data.message || 'Failed to update status');
+      }
+    } catch (err) {
+      alert('Error connecting to server.');
+    }
+  };
+
+  const handleMarkReturned = async (movementId) => {
+    try {
+      const res = await fetch(`${API_URL}/api/admin/movements/return`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ movement_id: movementId })
+      });
+      const data = await res.json();
+      if (data.success) {
+        setActiveMovements(activeMovements.map(m => m.Movement_ID === movementId ? { ...m, Status: 'Returned' } : m));
       } else {
         alert(data.message || 'Failed to update status');
       }
@@ -80,19 +99,28 @@ const AdminMovementManagement = () => {
                       <td style={{ padding: '12px' }}>{req.Expected_Return_Time}</td>
                       <td style={{ padding: '12px' }}>{req.Reason}</td>
                       <td style={{ padding: '12px' }}>
-                        <div style={{ display: 'flex', gap: '8px' }}>
-                          <button 
-                            onClick={() => handleUpdateStatus(req.Request_ID, 'Approved')}
-                            style={{ padding: '6px 12px', background: 'var(--success)', color: 'white', border: 'none', borderRadius: '5px', cursor: 'pointer' }}
-                          >
-                            Approve
-                          </button>
-                          <button 
-                            onClick={() => handleUpdateStatus(req.Request_ID, 'Rejected')}
-                            style={{ padding: '6px 12px', background: 'var(--error)', color: 'white', border: 'none', borderRadius: '5px', cursor: 'pointer' }}
-                          >
-                            Reject
-                          </button>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                          <input 
+                            type="text" 
+                            placeholder="Add remarks..." 
+                            value={remarks[req.Request_ID] || ''} 
+                            onChange={(e) => setRemarks({...remarks, [req.Request_ID]: e.target.value})}
+                            style={{ padding: '6px', borderRadius: '4px', border: '1px solid #ddd', fontSize: '0.85rem' }}
+                          />
+                          <div style={{ display: 'flex', gap: '8px' }}>
+                            <button 
+                              onClick={() => handleUpdateStatus(req.Request_ID, 'Approved')}
+                              style={{ padding: '6px 12px', background: 'var(--success)', color: 'white', border: 'none', borderRadius: '5px', cursor: 'pointer', flex: 1 }}
+                            >
+                              Approve
+                            </button>
+                            <button 
+                              onClick={() => handleUpdateStatus(req.Request_ID, 'Rejected')}
+                              style={{ padding: '6px 12px', background: 'var(--error)', color: 'white', border: 'none', borderRadius: '5px', cursor: 'pointer', flex: 1 }}
+                            >
+                              Reject
+                            </button>
+                          </div>
                         </div>
                       </td>
                     </tr>
@@ -131,9 +159,15 @@ const AdminMovementManagement = () => {
                       <td style={{ padding: '12px', color: 'var(--error)', fontWeight: 500 }}>{mov.Exit_Time}</td>
                       <td style={{ padding: '12px' }}>{mov.Reason}</td>
                       <td style={{ padding: '12px' }}>
-                        <span style={{ fontSize: '0.85rem', padding: '4px 8px', background: 'rgba(0,0,0,0.05)', borderRadius: '4px' }}>
+                        <span style={{ fontSize: '0.85rem', padding: '4px 8px', background: 'rgba(0,0,0,0.05)', borderRadius: '4px', display: 'block', marginBottom: '8px' }}>
                           {mov.Verification_Method}
                         </span>
+                        <button 
+                          onClick={() => handleMarkReturned(mov.Movement_ID)}
+                          style={{ padding: '4px 8px', background: 'var(--primary)', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '0.8rem' }}
+                        >
+                          Mark Returned
+                        </button>
                       </td>
                     </tr>
                   ))}
